@@ -1,0 +1,169 @@
+// Package api exposes the HTTP API for the APIMan vault.
+package api
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+
+	"github.com/wangshenhao/apiman/server/internal/store"
+)
+
+const maxBodyBytes = 1 << 20 // 1 MiB is plenty for a key + metadata
+
+// NewRouter builds the HTTP mux with a bearer-token auth middleware.
+//
+// The server is a dumb vault: it stores whatever ciphertext the client sends
+// and never decrypts it. It does not know the master password, so leaked DB
+// files are worthless without the client's key material.
+func NewRouter(st *store.Store, token string) http.Handler {
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /api/health", handleHealth)
+	mux.HandleFunc("POST /api/keys", withAuth(token, handleCreate(st)))
+	mux.HandleFunc("GET /api/keys", withAuth(token, handleList(st)))
+	mux.HandleFunc("GET /api/keys/{id}", withAuth(token, handleGet(st)))
+	mux.HandleFunc("DELETE /api/keys/{id}", withAuth(token, handleDelete(st)))
+
+	return logRequests(mux)
+}
+
+func withAuth(token string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+		log.Printf("%s %s", r.Method, r.URL.Path)
+	})
+}
+
+func handleHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+type createRequest struct {
+	Platform string `json:"platform"`
+	Label    string `json:"label"`
+	Note     string `json:"note"`
+	Cipher   string `json:"cipher"`
+}
+
+func handleCreate(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req createRequest
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		if strings.TrimSpace(req.Platform) == "" {
+			writeError(w, http.StatusBadRequest, "platform is required")
+			return
+		}
+		if strings.TrimSpace(req.Cipher) == "" {
+			writeError(w, http.StatusBadRequest, "cipher is required")
+			return
+		}
+
+		e := store.Entry{
+			ID:       newID(),
+			Platform: strings.TrimSpace(req.Platform),
+			Label:    req.Label,
+			Note:     req.Note,
+			Cipher:   req.Cipher,
+		}
+		if err := st.Create(r.Context(), &e); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to store entry")
+			log.Printf("create: %v", err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, e)
+	}
+}
+
+func handleList(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		entries, err := st.List(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to list entries")
+			log.Printf("list: %v", err)
+			return
+		}
+		if entries == nil {
+			entries = []store.Entry{}
+		}
+		writeJSON(w, http.StatusOK, entries)
+	}
+}
+
+func handleGet(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		e, err := st.Get(r.Context(), r.PathValue("id"))
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to get entry")
+			log.Printf("get: %v", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, e)
+	}
+}
+
+func handleDelete(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := st.Delete(r.Context(), r.PathValue("id")); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "failed to delete entry")
+			log.Printf("delete: %v", err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// newID returns a URL-safe random 16-byte hex id (crypto/rand, no uuid dep).
+func newID() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand failure: " + err.Error())
+	}
+	return hex.EncodeToString(b)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("encode response: %v", err)
+	}
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}

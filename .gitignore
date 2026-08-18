@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Go build artifacts
+server/apiman
+server/apiman.db
+server/coverage.out
+
+# Swift build artifacts
+macos/.build/
+macos/APIMan.app/
+*.xcodeproj/xcuserdata/
+*.xcuserstate
+
+# Local data (SQLite db + env secrets)
+data/
+.env
+.env.local

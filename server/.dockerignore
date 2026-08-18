@@ -1,0 +1,9 @@
+# Keep local build artifacts and data out of the Docker build context.
+.git
+data
+.env
+apiman.db
+coverage.out
+Dockerfile
+docker-compose.yml
+.env.example
