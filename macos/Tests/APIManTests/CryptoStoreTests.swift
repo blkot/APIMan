@@ -61,7 +61,12 @@ final class CryptoStoreTests: XCTestCase {
 
     func testVaultKeyKeychainRoundtrip() throws {
         let store = CryptoStore()
-        let created = try store.createVaultKey(masterPassword: "correct-horse-battery-staple")
+        let created: SymmetricKey
+        do {
+            created = try store.createVaultKey(masterPassword: "correct-horse-battery-staple")
+        } catch VaultError.keychainUnavailable {
+            throw XCTSkip("Keychain unavailable in this environment")
+        }
         XCTAssertEqual(created.bitCount, 256)
         guard let loaded = store.loadVaultKey() else {
             return XCTFail("expected vault key to be readable back from Keychain")
@@ -69,5 +74,26 @@ final class CryptoStoreTests: XCTestCase {
         XCTAssertEqual(loaded, created)
         // Loading without setup still works (persisted in Keychain).
         XCTAssertNotNil(store.loadVaultKey())
+    }
+
+    func testExportImportBackupRoundtrip() throws {
+        let store = CryptoStore()
+        let key = SymmetricKey(size: .bits256)
+
+        // Empty password must be rejected.
+        XCTAssertThrowsError(try store.exportVaultKey(key, password: ""))
+
+        let envelope = try store.exportVaultKey(key, password: "correct-horse")
+        XCTAssertEqual(envelope.wrapped.count, 12 + 32 + 16) // nonce + 32-byte key + 16-byte GCM tag
+
+        let recovered = try store.unwrapExportVaultKey(envelope, password: "correct-horse")
+        XCTAssertEqual(recovered, key)
+
+        // Wrong password on unwrap -> .backupCorrupted.
+        XCTAssertThrowsError(try store.unwrapExportVaultKey(envelope, password: "nope-nope")) { error in
+            guard case VaultError.backupCorrupted = error else {
+                return XCTFail("expected backupCorrupted, got \(error)")
+            }
+        }
     }
 }

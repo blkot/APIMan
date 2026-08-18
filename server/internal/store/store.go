@@ -127,6 +127,23 @@ func (s *Store) Get(ctx context.Context, id string) (*Entry, error) {
 	return &e, nil
 }
 
+// Update replaces an entry's fields (full PUT semantics), bumping UpdatedAt.
+// Returns the stored entry, or ErrNotFound if id is unknown.
+func (s *Store) Update(ctx context.Context, id string, e *Entry) (*Entry, error) {
+	if _, err := s.Get(ctx, id); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	e.UpdatedAt = now
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE keys SET platform=?, label=?, note=?, cipher=?, updated_at=? WHERE id=?`,
+		e.Platform, e.Label, e.Note, e.Cipher, timeFmt(now), id)
+	if err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, id)
+}
+
 // Delete removes an entry by ID. Returns ErrNotFound if absent.
 func (s *Store) Delete(ctx context.Context, id string) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM keys WHERE id = ?`, id)

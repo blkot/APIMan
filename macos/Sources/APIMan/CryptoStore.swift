@@ -6,6 +6,7 @@ enum VaultError: Error, LocalizedError {
     case passwordEmpty
     case keychainUnavailable(OSStatus)
     case encryptionFailed
+    case backupCorrupted
 
     var errorDescription: String? {
         switch self {
@@ -15,8 +16,18 @@ enum VaultError: Error, LocalizedError {
             return "系统钥匙串不可用 (\(status))"
         case .encryptionFailed:
             return "加密失败"
+        case .backupCorrupted:
+            return "备份文件损坏，或密码不正确"
         }
     }
+}
+
+/// Result of wrapping the vault key with a backup password, to be embedded
+/// in an exported backup document.
+struct ExportEnvelope {
+    let salt: Data
+    let iterations: Int
+    let wrapped: Data
 }
 
 /// Client-side E2E crypto.
@@ -99,6 +110,40 @@ final class CryptoStore {
         guard status == errSecSuccess else {
             throw VaultError.keychainUnavailable(status)
         }
+    }
+
+    /// Replaces the vault key in the Keychain (used by backup import).
+    func storeImportedKey(_ key: SymmetricKey) throws {
+        try store(key: key.withUnsafeBytes { Data($0) })
+    }
+
+    // MARK: - Backup export / import
+
+    /// Wraps the vault key so it can travel in an exported backup: a fresh
+    /// random salt is mixed with the backup password via PBKDF2, and the key
+    /// bytes are sealed with AES-GCM under that derived key.
+    func exportVaultKey(_ key: SymmetricKey, password: String) throws -> ExportEnvelope {
+        guard !password.isEmpty else { throw VaultError.passwordEmpty }
+        let salt = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+        let exportKey = pbkdf2SHA256(password: password, salt: salt,
+                                     iterations: iterations, keyCount: 32)
+        let keyData = key.withUnsafeBytes { Data($0) }
+        let box = try AES.GCM.seal(keyData, using: SymmetricKey(data: exportKey))
+        guard let combined = box.combined else { throw VaultError.encryptionFailed }
+        return ExportEnvelope(salt: salt, iterations: iterations, wrapped: combined)
+    }
+
+    /// Recovers the vault key from a backup envelope using the backup password.
+    /// Throws .backupCorrupted on a wrong password or tampered data.
+    func unwrapExportVaultKey(_ envelope: ExportEnvelope, password: String) throws -> SymmetricKey {
+        let exportKey = pbkdf2SHA256(password: password, salt: envelope.salt,
+                                     iterations: envelope.iterations, keyCount: 32)
+        guard let box = try? AES.GCM.SealedBox(combined: envelope.wrapped),
+              let data = try? AES.GCM.open(box, using: SymmetricKey(data: exportKey)),
+              data.count == 32 else {
+            throw VaultError.backupCorrupted
+        }
+        return SymmetricKey(data: data)
     }
 
     // MARK: - KDF

@@ -43,9 +43,14 @@ go test ./...                                            # 跑测试
 ```bash
 cd server
 cp .env.example .env       # 用 openssl rand -hex 32 生成 API_TOKEN 填进去
-docker compose up -d --build
+docker compose up -d --build        # 本机/ NAS 编译镜像
+# 或者直接拉 CI 自动构建好的镜像（见下）：
+# docker run -d --name apiman -p 8080:8080 \
+#   -e API_TOKEN=$(cat .env | awk -F= '/API_TOKEN/{print $2}') \
+#   -v $(pwd)/data:/data ghcr.io/blkot/apiman:latest
 ```
 
+- 每次推送到 GitHub main 分支，Actions 会自动跑后端/客户端测试，并把镜像推到 `ghcr.io/blkot/apiman`（`latest` + commit sha 两个 tag），支持 linux/amd64 和 arm64。
 - 如果你在 Apple Silicon Mac 上替 NAS（Intel J4125 = linux/amd64）构建镜像：
   `docker build --platform linux/amd64 -t apiman-server .`
 - 数据库落在 `server/data/apiman.db`（compose 里映射到容器 `/data`）。
@@ -63,9 +68,10 @@ swift run                                   # 简单跑（开发）
 
 首次启动：设置主密码（≥8 位）→ 在设置里填服务器地址和 API Token → 开始使用。
 
-- 点菜单栏图标 → 搜索平台/名称 → 点复制按钮即可复制原始 key；👁 临时显示明文。
+- 点菜单栏图标 → 搜索平台/名称 → 点复制按钮即可复制原始 key；👁 临时显示明文；右键可**编辑**或删除。
+- 复制后默认开启「20 秒自动还原剪贴板」：把剪贴板还原成复制 key 之前的内容，而不是简单清空（可在设置关闭）。
 - `+` 新建：常见平台下拉（OpenAI / Anthropic / DeepSeek…）+ **Custom 自定义名称**，粘贴 key，本地加密后保存。
-- 右键条目可删除；复制键会在行内显示绿色 ✓ 反馈，20 秒自动清剪贴板（可在设置关闭）。
+- 设置里可**导出备份 / 从备份恢复**：备份文件用导出密码加密（PBKDF2 + AES-GCM 包裹主密钥），换设备时用它恢复主密钥并同步条目。
 
 ### 验证部署连通性
 
@@ -85,8 +91,9 @@ codesign --force --sign - /tmp/apiman-e2e        # CLI 访问 Keychain 需要签
 |---|---|---|
 | GET | `/api/health` | 健康检查（无需鉴权） |
 | GET | `/api/keys` | 列出所有条目（含密文，客户端本地解密） |
-| POST | `/api/keys` | 存一条 `{platform, label?, note?, cipher}`，cipher 为客户端加密后的 base64 |
+| POST | `/api/keys` | 存一条 `{platform, label?, note?, cipher, id?}`，cipher 为客户端加密后的 base64；`id` 可选（备份导入时指定，缺省服务端生成） |
 | GET | `/api/keys/{id}` | 取单条 |
+| PUT | `/api/keys/{id}` | 整体更新（编辑 key） |
 | DELETE | `/api/keys/{id}` | 删除 |
 
 请求头：`Authorization: Bearer <API_TOKEN>`。
@@ -96,7 +103,11 @@ codesign --force --sign - /tmp/apiman-e2e        # CLI 访问 Keychain 需要签
 ## 路线图
 
 - [x] 后端 + 端到端加密 + 菜单栏基本取用
-- [ ] 编辑/更新已有 key
-- [ ] 多设备：安全导出/导入 vault（主密码 + 盐）
-- [ ] 剪贴板自动撤销（复制后自动切回原内容）
-- [ ] 图标美化 / 自动更新
+- [x] 编辑/更新已有 key（右键 → 编辑）
+- [x] 剪贴板自动还原（复制后还原为原内容）
+- [x] 多设备：导出/导入备份（导出密码 + 盐，端到端）
+- [x] CI：Go/Swift 测试 + 自动构建 Docker 镜像到 GHCR
+- [ ] 应用图标 / 菜单栏 icon 美化
+- [ ] 自动更新（Sparkle）
+- [ ] 复制历史（最近 N 个 key）
+- [ ] CLI（`apiman get openai --copy`）

@@ -113,3 +113,69 @@ func TestCreateListGetDelete(t *testing.T) {
 		t.Fatalf("get after delete: got %d, want 404", resp.StatusCode)
 	}
 }
+
+func TestUpdate(t *testing.T) {
+	ts := newTestServer(t)
+
+	body := `{"platform":"OpenAI","cipher":"dmVyc2lvbi1vbmU="}`
+	resp := doReq(t, "POST", ts.URL+"/api/keys", testToken, body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create: got %d, want 201", resp.StatusCode)
+	}
+	var created store.Entry
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatalf("decode created: %v", err)
+	}
+
+	// PUT replaces all fields and bumps updated_at.
+	update := `{"platform":"DeepSeek","label":"staging","note":"moved","cipher":"dXBkYXRlZC1jaXBoZXI="}`
+	resp = doReq(t, "PUT", ts.URL+"/api/keys/"+created.ID, testToken, update)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update: got %d, want 200", resp.StatusCode)
+	}
+	var updated store.Entry
+	if err := json.NewDecoder(resp.Body).Decode(&updated); err != nil {
+		t.Fatalf("decode updated: %v", err)
+	}
+	if updated.Platform != "DeepSeek" || updated.Cipher != "dXBkYXRlZC1jaXBoZXI=" {
+		t.Fatalf("update: fields not replaced: %+v", updated)
+	}
+	if updated.ID != created.ID {
+		t.Fatalf("update: id changed: %s -> %s", created.ID, updated.ID)
+	}
+	if updated.CreatedAt != created.CreatedAt {
+		t.Fatalf("update: created_at changed")
+	}
+	if !updated.UpdatedAt.After(created.UpdatedAt) {
+		t.Fatalf("update: updated_at not bumped")
+	}
+
+	// PUT on unknown id -> 404.
+	resp = doReq(t, "PUT", ts.URL+"/api/keys/doesnotexist", testToken, update)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("update unknown: got %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestCreateWithClientID(t *testing.T) {
+	ts := newTestServer(t)
+
+	body := `{"id":"imported-id-123","platform":"Anthropic","cipher":"Y2lwaGVy"}`
+	resp := doReq(t, "POST", ts.URL+"/api/keys", testToken, body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create with id: got %d, want 201", resp.StatusCode)
+	}
+	var created store.Entry
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if created.ID != "imported-id-123" {
+		t.Fatalf("create with id: got %q, want imported-id-123", created.ID)
+	}
+
+	// Duplicate id -> 500 (PK conflict), server-generated ids always unique.
+	resp = doReq(t, "POST", ts.URL+"/api/keys", testToken, body)
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("duplicate id: got %d, want 500", resp.StatusCode)
+	}
+}

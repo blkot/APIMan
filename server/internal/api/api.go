@@ -28,6 +28,7 @@ func NewRouter(st *store.Store, token string) http.Handler {
 	mux.HandleFunc("POST /api/keys", withAuth(token, handleCreate(st)))
 	mux.HandleFunc("GET /api/keys", withAuth(token, handleList(st)))
 	mux.HandleFunc("GET /api/keys/{id}", withAuth(token, handleGet(st)))
+	mux.HandleFunc("PUT /api/keys/{id}", withAuth(token, handleUpdate(st)))
 	mux.HandleFunc("DELETE /api/keys/{id}", withAuth(token, handleDelete(st)))
 
 	return logRequests(mux)
@@ -56,6 +57,7 @@ func handleHealth(w http.ResponseWriter, _ *http.Request) {
 }
 
 type createRequest struct {
+	ID       string `json:"id,omitempty"` // optional client-chosen id (backup import)
 	Platform string `json:"platform"`
 	Label    string `json:"label"`
 	Note     string `json:"note"`
@@ -78,8 +80,12 @@ func handleCreate(st *store.Store) http.HandlerFunc {
 			return
 		}
 
+		id := req.ID
+		if id == "" {
+			id = newID()
+		}
 		e := store.Entry{
-			ID:       newID(),
+			ID:       id,
 			Platform: strings.TrimSpace(req.Platform),
 			Label:    req.Label,
 			Note:     req.Note,
@@ -122,6 +128,42 @@ func handleGet(st *store.Store) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, e)
+	}
+}
+
+func handleUpdate(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req createRequest
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		if strings.TrimSpace(req.Platform) == "" {
+			writeError(w, http.StatusBadRequest, "platform is required")
+			return
+		}
+		if strings.TrimSpace(req.Cipher) == "" {
+			writeError(w, http.StatusBadRequest, "cipher is required")
+			return
+		}
+
+		e := store.Entry{
+			Platform: strings.TrimSpace(req.Platform),
+			Label:    req.Label,
+			Note:     req.Note,
+			Cipher:   req.Cipher,
+		}
+		updated, err := st.Update(r.Context(), r.PathValue("id"), &e)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to update entry")
+			log.Printf("update: %v", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, updated)
 	}
 }
 

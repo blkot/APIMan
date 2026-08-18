@@ -13,7 +13,9 @@ struct KeyEntry: Codable, Identifiable, Hashable {
 }
 
 /// Payload sent to POST /api/keys. Encryption happens locally first.
+/// `id` is optional and only set when restoring from a backup.
 struct CreateKeyRequest: Codable {
+    var id: String?
     var platform: String
     var label: String = ""
     var note: String = ""

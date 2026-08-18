@@ -5,6 +5,7 @@ struct MenuBarView: View {
     @EnvironmentObject var vault: VaultModel
     @State private var showAdd = false
     @State private var showSettings = false
+    @State private var editingItem: VaultItem?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,7 +58,7 @@ struct MenuBarView: View {
                 ScrollView {
                     LazyVStack(spacing: 2) {
                         ForEach(vault.filteredItems) { item in
-                            KeyRow(item: item)
+                            KeyRow(item: item) { editingItem = $0 }
                         }
                     }
                     .padding(.vertical, 4)
@@ -91,6 +92,7 @@ struct MenuBarView: View {
             .padding(.vertical, 6)
         }
         .sheet(isPresented: $showAdd) { AddKeyView() }
+        .sheet(item: $editingItem) { item in EditKeyView(item: item) }
         .sheet(isPresented: $showSettings) { SettingsView() }
     }
 }
@@ -98,6 +100,7 @@ struct MenuBarView: View {
 /// One row: platform name + masked key + reveal/copy buttons.
 struct KeyRow: View {
     let item: VaultItem
+    var onEdit: (VaultItem) -> Void = { _ in }
     @EnvironmentObject var vault: VaultModel
     @State private var reveal = false
 
@@ -143,6 +146,8 @@ struct KeyRow: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button("复制") { vault.copy(item) }
+            Button("编辑…") { onEdit(item) }
+            Divider()
             Button("删除", role: .destructive) {
                 Task { await vault.delete(item) }
             }

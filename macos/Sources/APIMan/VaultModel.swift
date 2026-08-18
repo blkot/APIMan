@@ -16,12 +16,16 @@ final class VaultModel: ObservableObject {
     @Published var state: VaultState = .loading
     @Published var items: [VaultItem] = []
     @Published var searchText = ""
-    @Published var autoClearClipboard = true
+    @Published var restoreClipboard = true
     @Published var copiedID: String? = nil
 
     @Published var serverConfig: ServerConfig {
         didSet { persistServerConfig() }
     }
+
+    /// Raw (still-encrypted) entries as returned by the server; kept in sync
+    /// with `items` and used for backup export.
+    private(set) var rawEntries: [KeyEntry] = []
 
     private let crypto = CryptoStore()
     private let defaults = UserDefaults.standard
@@ -29,14 +33,14 @@ final class VaultModel: ObservableObject {
     private enum DefaultsKey {
         static let baseURL = "server.baseURL"
         static let token = "server.token"
-        static let autoClear = "clipboard.autoClear"
+        static let restoreClipboard = "clipboard.restore"
     }
 
     init() {
         let storedURL = defaults.string(forKey: DefaultsKey.baseURL) ?? "http://127.0.0.1:8080"
         let storedToken = defaults.string(forKey: DefaultsKey.token) ?? ""
         serverConfig = ServerConfig(baseURL: storedURL, token: storedToken)
-        autoClearClipboard = defaults.object(forKey: DefaultsKey.autoClear) as? Bool ?? true
+        restoreClipboard = defaults.object(forKey: DefaultsKey.restoreClipboard) as? Bool ?? true
 
         if crypto.loadVaultKey() == nil {
             state = .needsSetup
@@ -74,6 +78,7 @@ final class VaultModel: ObservableObject {
                 state = .needsSetup
                 return
             }
+            rawEntries = entries
             items = entries.map { entry in
                 VaultItem(
                     id: entry.id,
@@ -94,19 +99,27 @@ final class VaultModel: ObservableObject {
             throw VaultError.keychainUnavailable(0)
         }
         let cipher = try crypto.encrypt(key, using: vaultKey)
-        let created = try await APIClient(config: serverConfig)
+        _ = try await APIClient(config: serverConfig)
             .createKey(CreateKeyRequest(platform: platform, label: label, note: note, cipher: cipher))
-        items.append(VaultItem(
-            id: created.id, platform: created.platform,
-            label: created.label, note: created.note,
-            plaintext: key))
-        items.sort { ($0.platform, $0.label) < ($1.platform, $1.label) }
+        await refresh()
+    }
+
+    func update(_ item: VaultItem, platform: String, label: String,
+                key: String, note: String) async throws {
+        guard let vaultKey = crypto.loadVaultKey() else {
+            throw VaultError.keychainUnavailable(0)
+        }
+        let cipher = try crypto.encrypt(key, using: vaultKey)
+        _ = try await APIClient(config: serverConfig).updateKey(
+            id: item.id,
+            body: CreateKeyRequest(platform: platform, label: label, note: note, cipher: cipher))
+        await refresh()
     }
 
     func delete(_ item: VaultItem) async {
         do {
             try await APIClient(config: serverConfig).deleteKey(id: item.id)
-            items.removeAll { $0.id == item.id }
+            await refresh()
         } catch {
             state = .error("删除失败：\(error.localizedDescription)")
         }
@@ -116,17 +129,27 @@ final class VaultModel: ObservableObject {
 
     func copy(_ item: VaultItem) {
         guard let plain = item.plaintext else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(plain, forType: .string)
+        let pasteboard = NSPasteboard.general
+        let previous = pasteboard.string(forType: .string)
+
+        pasteboard.clearContents()
+        pasteboard.setString(plain, forType: .string)
         copiedID = item.id
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if copiedID == item.id { copiedID = nil }
         }
-        if autoClearClipboard {
+
+        if restoreClipboard {
             Task {
                 try? await Task.sleep(nanoseconds: 20_000_000_000) // 20s
-                NSPasteboard.general.clearContents()
+                // Only restore if the user hasn't copied something else since.
+                if NSPasteboard.general.string(forType: .string) == plain {
+                    pasteboard.clearContents()
+                    if let previous {
+                        pasteboard.setString(previous, forType: .string)
+                    }
+                }
             }
         }
     }
@@ -139,6 +162,88 @@ final class VaultModel: ObservableObject {
         return "\(head)…\(tail)"
     }
 
+    // MARK: - Backup export / import
+
+    struct BackupDocument: Codable {
+        let app: String
+        let version: Int
+        let exportedAt: Date
+        let kdf: KDF
+        let wrappedVaultKey: String
+        let entries: [KeyEntry]
+
+        struct KDF: Codable {
+            let algo: String
+            let iterations: Int
+            let salt: String
+        }
+    }
+
+    /// Builds a password-protected backup: the vault key is wrapped with a
+    /// PBKDF2-derived key, and all raw entries travel alongside it. The
+    /// ciphertexts are already encrypted under the vault key.
+    func buildExport(password: String) throws -> Data {
+        guard let vaultKey = crypto.loadVaultKey() else {
+            throw VaultError.keychainUnavailable(0)
+        }
+        let envelope = try crypto.exportVaultKey(vaultKey, password: password)
+        let document = BackupDocument(
+            app: "APIMan",
+            version: 1,
+            exportedAt: Date(),
+            kdf: .init(
+                algo: "PBKDF2-HMAC-SHA256",
+                iterations: envelope.iterations,
+                salt: envelope.salt.base64EncodedString()),
+            wrappedVaultKey: envelope.wrapped.base64EncodedString(),
+            entries: rawEntries)
+
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(document)
+    }
+
+    /// Restores a backup on (typically) another device: recovers and installs
+    /// the vault key, then uploads any entries that are missing from the
+    /// server. Returns the number of entries imported.
+    @discardableResult
+    func importBackup(data: Data, password: String) async throws -> Int {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let document = try decoder.decode(BackupDocument.self, from: data)
+
+        guard let salt = Data(base64Encoded: document.kdf.salt),
+              let wrapped = Data(base64Encoded: document.wrappedVaultKey),
+              document.kdf.algo == "PBKDF2-HMAC-SHA256" else {
+            throw VaultError.backupCorrupted
+        }
+        let vaultKey = try crypto.unwrapExportVaultKey(
+            ExportEnvelope(salt: salt, iterations: document.kdf.iterations, wrapped: wrapped),
+            password: password)
+        try crypto.storeImportedKey(vaultKey)
+
+        let api = APIClient(config: serverConfig)
+        do {
+            let existing = try await api.listKeys()
+            let existingIDs = Set(existing.map(\.id))
+            var imported = 0
+            for entry in document.entries where !existingIDs.contains(entry.id) {
+                _ = try await api.createKey(CreateKeyRequest(
+                    id: entry.id, platform: entry.platform,
+                    label: entry.label, note: entry.note, cipher: entry.cipher))
+                imported += 1
+            }
+            state = .unlocked
+            await refresh()
+            return imported
+        } catch {
+            // The key is installed locally — report upload issues clearly.
+            state = .error("备份已恢复本地密钥，但上传条目失败：\(error.localizedDescription)")
+            throw error
+        }
+    }
+
     // MARK: - Settings persistence
 
     private func persistServerConfig() {
@@ -146,7 +251,7 @@ final class VaultModel: ObservableObject {
         defaults.set(serverConfig.token, forKey: DefaultsKey.token)
     }
 
-    func persistAutoClear() {
-        defaults.set(autoClearClipboard, forKey: DefaultsKey.autoClear)
+    func persistClipboardPreference() {
+        defaults.set(restoreClipboard, forKey: DefaultsKey.restoreClipboard)
     }
 }

@@ -58,6 +58,15 @@ struct APIClient {
         return try JSONDecoder.apiman().decode(KeyEntry.self, from: data)
     }
 
+    func updateKey(id: String, body: CreateKeyRequest) async throws -> KeyEntry {
+        var req = try request("PUT", path: "api/keys/\(id)")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(body)
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        try validate(resp)
+        return try JSONDecoder.apiman().decode(KeyEntry.self, from: data)
+    }
+
     func deleteKey(id: String) async throws {
         let req = try request("DELETE", path: "api/keys/\(id)")
         let (_, resp) = try await URLSession.shared.data(for: req)
