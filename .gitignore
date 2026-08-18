@@ -8,7 +8,7 @@ server/coverage.out
 
 # Swift build artifacts
 macos/.build/
-macos/APIMan.app/
+macos/dist/
 *.xcodeproj/xcuserdata/
 *.xcuserstate
 

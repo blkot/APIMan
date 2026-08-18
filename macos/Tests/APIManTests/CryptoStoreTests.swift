@@ -1,0 +1,73 @@
+import CryptoKit
+import XCTest
+@testable import APIMan
+
+extension Data {
+    var hexString: String { map { String(format: "%02x", $0) }.joined() }
+}
+
+final class CryptoStoreTests: XCTestCase {
+
+    // PBKDF2-HMAC-SHA256 reference values generated with an independent
+    // implementation (Python hashlib), not derived from this code.
+    func testPBKDF2Vectors() {
+        let store = CryptoStore()
+
+        XCTAssertEqual(
+            store.pbkdf2SHA256(password: "password", salt: Data("salt".utf8),
+                               iterations: 1, keyCount: 32).hexString,
+            "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+
+        XCTAssertEqual(
+            store.pbkdf2SHA256(password: "password", salt: Data("salt".utf8),
+                               iterations: 210_000, keyCount: 32).hexString,
+            "9d5f68774306eaee6c79c5b4d3a263907f81c55d4daa1c50585e1e849065e090")
+
+        XCTAssertEqual(
+            store.pbkdf2SHA256(password: "passwd", salt: Data("salt".utf8),
+                               iterations: 2, keyCount: 42).hexString,
+            "2d412f896e76685e30df569f0a740634e31f031f749d607d9e44210bffb91a6ab670f500c78862001959")
+    }
+
+    func testEncryptDecryptRoundtrip() throws {
+        let store = CryptoStore()
+        let key = SymmetricKey(size: .bits256)
+        let plaintext = "sk-proj-abc123-secret-key-xyz"
+
+        let cipher = try store.encrypt(plaintext, using: key)
+        XCTAssertFalse(cipher.isEmpty)
+        XCTAssertFalse(cipher.contains(plaintext))
+
+        XCTAssertEqual(store.decrypt(cipher, using: key), plaintext)
+    }
+
+    // Each encryption must use a fresh nonce -> unique ciphertext.
+    func testEncryptionIsNonDeterministic() throws {
+        let store = CryptoStore()
+        let key = SymmetricKey(size: .bits256)
+        let a = try store.encrypt("same-plaintext", using: key)
+        let b = try store.encrypt("same-plaintext", using: key)
+        XCTAssertNotEqual(a, b)
+    }
+
+    func testDecryptWithWrongKeyReturnsNil() throws {
+        let store = CryptoStore()
+        let keyA = SymmetricKey(size: .bits256)
+        let keyB = SymmetricKey(size: .bits256)
+        let cipher = try store.encrypt("top-secret", using: keyA)
+        XCTAssertNil(store.decrypt(cipher, using: keyB))
+        XCTAssertNil(store.decrypt("not-base64!!!", using: keyA))
+    }
+
+    func testVaultKeyKeychainRoundtrip() throws {
+        let store = CryptoStore()
+        let created = try store.createVaultKey(masterPassword: "correct-horse-battery-staple")
+        XCTAssertEqual(created.bitCount, 256)
+        guard let loaded = store.loadVaultKey() else {
+            return XCTFail("expected vault key to be readable back from Keychain")
+        }
+        XCTAssertEqual(loaded, created)
+        // Loading without setup still works (persisted in Keychain).
+        XCTAssertNotNil(store.loadVaultKey())
+    }
+}
