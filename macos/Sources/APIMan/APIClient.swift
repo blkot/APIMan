@@ -44,10 +44,19 @@ struct APIClient {
     }
 
     private func perform(_ req: URLRequest) async throws -> (Data, URLResponse) {
+        let method = req.httpMethod ?? "GET"
+        let path = req.url?.path ?? "?"
+        let start = Date()
         do {
-            return try await URLSession.shared.data(for: req)
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            AppLog.info("\(method) \(path) -> \(status) (\(ms)ms)")
+            return (data, resp)
         } catch {
-            throw Self.mapRequestError(error)
+            let mapped = Self.mapRequestError(error)
+            AppLog.error("\(method) \(path) failed: \(mapped.localizedDescription) [raw: \(error.localizedDescription)]")
+            throw mapped
         }
     }
 

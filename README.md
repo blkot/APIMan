@@ -65,6 +65,12 @@ docker compose up -d        # 拉取 CI 构建好的镜像并启动
   - `open store: ... permission denied` → `/data` 挂载目录权限问题（老镜像以非 root 运行）。更新到最新镜像：`docker compose pull && docker compose up -d`。
 - **容器是 healthy 但 App 连不上**：确认 `docker ps` 里端口 `0.0.0.0:8080` 已发布、App 里填的地址端口正确（`http://<NAS-IP>:8080`，别漏 http://）、NAS 防火墙已放行 8080。App 的报错现在会明确区分「连不上 / 超时 / 无网络」。
 
+### 日志（排查用）
+
+- **服务端**：日志同时输出到 `docker logs apiman` 和持久卷上的 `server/data/apiman.log`（重启不丢，`LOG_PATH` 可改）。每行含时间、客户端 IP、方法、路径、状态码、耗时。
+- **客户端**：`~/Library/Logs/APIMan/apiman.log`，记录启动、状态切换、每次请求（方法/路径/状态码/耗时）、增删改、复制、备份导入导出、解密失败等。日志**不含任何密钥明文、主密码或 token**（只记录是否已设置）。
+- 排查连接问题：先看客户端 `tail -f ~/Library/Logs/APIMan/apiman.log`（有没有发出请求、报什么错），再 `docker logs apiman` 看服务端有没有收到请求。
+
 ## macOS 应用
 
 ```bash
@@ -86,7 +92,8 @@ swift run                                   # 简单跑（开发）
 ```bash
 cd macos
 xcrun swiftc Sources/APIMan/Models.swift Sources/APIMan/APIClient.swift \
-    Sources/APIMan/CryptoStore.swift Scripts/e2e.swift -o /tmp/apiman-e2e
+    Sources/APIMan/CryptoStore.swift Sources/APIMan/AppLog.swift \
+    Scripts/e2e.swift -o /tmp/apiman-e2e
 codesign --force --sign - /tmp/apiman-e2e        # CLI 访问 Keychain 需要签名
 /tmp/apiman-e2e http://<NAS-IP>:8080 <API_TOKEN>
 ```

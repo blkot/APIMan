@@ -12,6 +12,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/apiman 
 FROM alpine:3.21
 WORKDIR /app
 COPY --from=build /out/apiman .
+RUN mkdir -p /data
 # Runs as root on purpose: /data is a bind mount whose ownership varies by
 # NAS, and a non-root user can't create the SQLite/WAL files there -> the
 # server would crash-loop on startup. It only stores ciphertext (E2E) and

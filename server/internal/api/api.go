@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/wangshenhao/apiman/server/internal/store"
 )
@@ -47,9 +48,24 @@ func withAuth(token string, next http.HandlerFunc) http.HandlerFunc {
 
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(w, r)
-		log.Printf("%s %s", r.Method, r.URL.Path)
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		start := time.Now()
+		next.ServeHTTP(rec, r)
+		log.Printf("%s %s %s -> %d (%s)",
+			r.RemoteAddr, r.Method, r.URL.Path, rec.status,
+			time.Since(start).Round(time.Millisecond))
 	})
+}
+
+// statusRecorder captures the response status code for request logging.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	r.status = code
+	r.ResponseWriter.WriteHeader(code)
 }
 
 func handleHealth(w http.ResponseWriter, _ *http.Request) {

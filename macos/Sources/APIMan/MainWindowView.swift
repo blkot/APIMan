@@ -65,6 +65,14 @@ struct KeyManagementTab: View {
                     .foregroundStyle(.secondary)
                 Spacer()
             case .unlocked:
+                if vault.undecryptableCount > 0 {
+                    Label(
+                        "\(vault.undecryptableCount) 个条目无法解密：本机主密码与服务器数据不匹配。若你有备份文件，请到「备份」标签页「从备份恢复」找回正确的主密钥。",
+                        systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if vault.filteredItems.isEmpty {
                     Spacer()
                     Label("还没有 key", systemImage: "key.slash")

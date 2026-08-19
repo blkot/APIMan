@@ -40,6 +40,9 @@ services:
       # interfaces); the port must match the container side of "8080:8080".
       - ADDR=:8080
       - DB_PATH=/data/apiman.db
+      # Request/error log, kept on the persistent volume (survives restarts);
+      # also visible via `docker logs apiman`. Set to empty to disable.
+      - LOG_PATH=/data/apiman.log
       - API_TOKEN=${API_TOKEN:?set API_TOKEN in .env}
     volumes:
       - ./data:/data

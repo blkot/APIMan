@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -24,6 +25,21 @@ func main() {
 	if token == "" {
 		log.Fatal("API_TOKEN environment variable is required")
 	}
+
+	// Log to stdout (docker logs) and to a file on the persistent volume so
+	// it survives restarts. LOG_PATH="" disables the file.
+	logPath := envOr("LOG_PATH", "/data/apiman.log")
+	var logOut io.Writer = os.Stdout
+	if logPath != "" {
+		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			log.Fatalf("open log file %s: %v", logPath, err)
+		}
+		defer f.Close()
+		logOut = io.MultiWriter(os.Stdout, f)
+	}
+	log.SetOutput(logOut)
+	log.SetFlags(log.LstdFlags | log.LUTC)
 
 	st, err := store.Open(dbPath)
 	if err != nil {

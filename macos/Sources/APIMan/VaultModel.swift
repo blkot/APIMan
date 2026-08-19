@@ -26,6 +26,9 @@ final class VaultModel: ObservableObject {
     @Published var searchText = ""
     @Published var restoreClipboard = true
     @Published var copiedID: String? = nil
+    /// Entries whose stored ciphertext can't be decrypted with the current
+    /// vault key (wrong master password / key replaced).
+    @Published private(set) var undecryptableCount = 0
 
     @Published var serverConfig: ServerConfig {
         didSet { persistServerConfig() }
@@ -56,6 +59,7 @@ final class VaultModel: ObservableObject {
             state = .unlocked
             Task { await refresh() }
         }
+        AppLog.info("APIMan started: state=\(state), baseURL=\(storedURL), tokenSet=\(!storedToken.isEmpty)")
     }
 
     var filteredItems: [VaultItem] {
@@ -82,13 +86,20 @@ final class VaultModel: ObservableObject {
     /// Replaces the in-memory list from raw server entries (decrypting each).
     private func apply(entries: [KeyEntry], key: SymmetricKey) {
         rawEntries = entries
+        var undecryptable = 0
         items = entries.map { entry in
-            VaultItem(
+            let plain = crypto.decrypt(entry.cipher, using: key)
+            if plain == nil { undecryptable += 1 }
+            return VaultItem(
                 id: entry.id,
                 platform: entry.platform,
                 label: entry.label,
                 note: entry.note,
-                plaintext: crypto.decrypt(entry.cipher, using: key))
+                plaintext: plain)
+        }
+        undecryptableCount = undecryptable
+        if undecryptable > 0 {
+            AppLog.error("decryption failed for \(undecryptable)/\(entries.count) entries (wrong vault key or corrupt data)")
         }
     }
 
@@ -97,6 +108,7 @@ final class VaultModel: ObservableObject {
     func setup(masterPassword: String) throws {
         _ = try crypto.createVaultKey(masterPassword: masterPassword)
         state = .unlocked
+        AppLog.info("vault key created in Keychain")
         Task { await refresh() }
     }
 
@@ -112,11 +124,15 @@ final class VaultModel: ObservableObject {
             }
             apply(entries: entries, key: key)
             state = .unlocked
+            AppLog.info("refresh ok: \(entries.count) entries")
         } catch {
             // Keep showing whatever we already have on a transient failure —
             // only go to the error screen when there is nothing to show.
             if items.isEmpty {
                 state = .error("无法从服务器加载：\(error.localizedDescription)")
+                AppLog.error("refresh failed (no cached data): \(error.localizedDescription)")
+            } else {
+                AppLog.error("refresh failed, keeping cached data: \(error.localizedDescription)")
             }
         }
     }
@@ -136,6 +152,7 @@ final class VaultModel: ObservableObject {
         let cipher = try crypto.encrypt(key, using: vaultKey)
         let created = try await APIClient(config: serverConfig)
             .createKey(CreateKeyRequest(platform: platform, label: label, note: note, cipher: cipher))
+        AppLog.info("created key: id=\(created.id) platform=\(created.platform)")
         // Apply locally right away so the GUI updates instantly.
         rawEntries.append(created)
         apply(entries: rawEntries, key: vaultKey)
@@ -151,6 +168,7 @@ final class VaultModel: ObservableObject {
         let updated = try await APIClient(config: serverConfig).updateKey(
             id: item.id,
             body: CreateKeyRequest(platform: platform, label: label, note: note, cipher: cipher))
+        AppLog.info("updated key: id=\(updated.id) platform=\(updated.platform)")
         // Reflect the server's response immediately; no extra round trip needed
         // for the GUI to show the edited values.
         if let index = rawEntries.firstIndex(where: { $0.id == updated.id }) {
@@ -165,6 +183,7 @@ final class VaultModel: ObservableObject {
     func delete(_ item: VaultItem) async {
         do {
             try await APIClient(config: serverConfig).deleteKey(id: item.id)
+            AppLog.info("deleted key: id=\(item.id) platform=\(item.platform)")
             rawEntries.removeAll { $0.id == item.id }
             if let vaultKey = crypto.loadVaultKey() {
                 apply(entries: rawEntries, key: vaultKey)
@@ -172,6 +191,7 @@ final class VaultModel: ObservableObject {
             Task { await refreshSilently() }
         } catch {
             // Keep the list as-is; the row stays so the user can retry.
+            AppLog.error("delete failed: id=\(item.id) \(error.localizedDescription)")
         }
     }
 
@@ -185,6 +205,7 @@ final class VaultModel: ObservableObject {
         pasteboard.clearContents()
         pasteboard.setString(plain, forType: .string)
         copiedID = item.id
+        AppLog.info("copied key: id=\(item.id) platform=\(item.platform)")
         Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             if copiedID == item.id { copiedID = nil }
@@ -251,7 +272,9 @@ final class VaultModel: ObservableObject {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(document)
+        let data = try encoder.encode(document)
+        AppLog.info("backup exported: \(document.entries.count) entries")
+        return data
     }
 
     /// Restores a backup on (typically) another device: recovers and installs
@@ -261,17 +284,23 @@ final class VaultModel: ObservableObject {
     func importBackup(data: Data, password: String) async throws -> Int {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let document = try decoder.decode(BackupDocument.self, from: data)
-
-        guard let salt = Data(base64Encoded: document.kdf.salt),
-              let wrapped = Data(base64Encoded: document.wrappedVaultKey),
-              document.kdf.algo == "PBKDF2-HMAC-SHA256" else {
-            throw VaultError.backupCorrupted
+        let document: BackupDocument
+        let vaultKey: SymmetricKey
+        do {
+            document = try decoder.decode(BackupDocument.self, from: data)
+            guard let salt = Data(base64Encoded: document.kdf.salt),
+                  let wrapped = Data(base64Encoded: document.wrappedVaultKey),
+                  document.kdf.algo == "PBKDF2-HMAC-SHA256" else {
+                throw VaultError.backupCorrupted
+            }
+            vaultKey = try crypto.unwrapExportVaultKey(
+                ExportEnvelope(salt: salt, iterations: document.kdf.iterations, wrapped: wrapped),
+                password: password)
+            try crypto.storeImportedKey(vaultKey)
+        } catch {
+            AppLog.error("backup import failed (unlock step): \(error.localizedDescription)")
+            throw error
         }
-        let vaultKey = try crypto.unwrapExportVaultKey(
-            ExportEnvelope(salt: salt, iterations: document.kdf.iterations, wrapped: wrapped),
-            password: password)
-        try crypto.storeImportedKey(vaultKey)
 
         let api = APIClient(config: serverConfig)
         do {
@@ -286,9 +315,11 @@ final class VaultModel: ObservableObject {
             }
             state = .unlocked
             await refresh()
+            AppLog.info("backup imported: \(imported) new entries (of \(document.entries.count))")
             return imported
         } catch {
             // The key is installed locally — report upload issues clearly.
+            AppLog.error("backup import failed after installing key: \(error.localizedDescription)")
             state = .error("备份已恢复本地密钥，但上传条目失败：\(error.localizedDescription)")
             throw error
         }
@@ -299,6 +330,7 @@ final class VaultModel: ObservableObject {
     private func persistServerConfig() {
         defaults.set(serverConfig.baseURL, forKey: DefaultsKey.baseURL)
         defaults.set(serverConfig.token, forKey: DefaultsKey.token)
+        AppLog.info("server config saved: base=\(serverConfig.baseURL) tokenSet=\(!serverConfig.token.isEmpty)")
     }
 
     func persistClipboardPreference() {
