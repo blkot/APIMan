@@ -7,7 +7,15 @@ struct EditKeyView: View {
     @EnvironmentObject var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
 
-    private let choices = PlatformProvider.common + [PlatformProvider.custom]
+    // Built-in providers + platforms already saved in the vault + Custom.
+    private var choices: [String] {
+        var names = PlatformProvider.common
+        for platform in vault.items.map(\.platform) where !names.contains(platform) {
+            names.append(platform)
+        }
+        names.append(PlatformProvider.custom)
+        return names
+    }
     @State private var selection: String
     @State private var customName: String
     @State private var key: String

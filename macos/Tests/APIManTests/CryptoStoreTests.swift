@@ -76,6 +76,19 @@ final class CryptoStoreTests: XCTestCase {
         XCTAssertNotNil(store.loadVaultKey())
     }
 
+    func testGroupingByPlatform() {
+        let items = [
+            VaultItem(id: "2", platform: "OpenAI", label: "prod", note: "", plaintext: "b"),
+            VaultItem(id: "1", platform: "Anthropic", label: "", note: "", plaintext: "a"),
+            VaultItem(id: "3", platform: "OpenAI", label: "dev", note: "", plaintext: "c"),
+        ]
+        let groups = VaultModel.groups(from: items)
+        XCTAssertEqual(groups.map(\.platform), ["Anthropic", "OpenAI"])
+        XCTAssertEqual(groups[1].items.count, 2)
+        // Deterministic order inside a group.
+        XCTAssertEqual(groups[1].items.map(\.id), ["3", "2"])
+    }
+
     func testExportImportBackupRoundtrip() throws {
         let store = CryptoStore()
         let key = SymmetricKey(size: .bits256)

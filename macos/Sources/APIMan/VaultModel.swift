@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import SwiftUI
 
@@ -7,6 +8,13 @@ enum VaultState: Equatable {
     case needsSetup          // no vault key in Keychain yet
     case unlocked
     case error(String)
+}
+
+/// A platform section in the grouped key list.
+struct PlatformGroup: Identifiable {
+    let platform: String
+    let items: [VaultItem]
+    var id: String { platform }
 }
 
 /// App-wide state: server settings, keychain-backed decryption, and the list
@@ -60,6 +68,30 @@ final class VaultModel: ObservableObject {
         }
     }
 
+    /// Keys grouped by platform, groups sorted by name (case-insensitive).
+    nonisolated static func groups(from items: [VaultItem]) -> [PlatformGroup] {
+        Dictionary(grouping: items, by: \.platform)
+            .map { group in
+                PlatformGroup(
+                    platform: group.key,
+                    items: group.value.sorted { ($0.label, $0.id) < ($1.label, $1.id) })
+            }
+            .sorted { $0.platform.localizedCaseInsensitiveCompare($1.platform) == .orderedAscending }
+    }
+
+    /// Replaces the in-memory list from raw server entries (decrypting each).
+    private func apply(entries: [KeyEntry], key: SymmetricKey) {
+        rawEntries = entries
+        items = entries.map { entry in
+            VaultItem(
+                id: entry.id,
+                platform: entry.platform,
+                label: entry.label,
+                note: entry.note,
+                plaintext: crypto.decrypt(entry.cipher, using: key))
+        }
+    }
+
     // MARK: - Setup
 
     func setup(masterPassword: String) throws {
@@ -78,20 +110,23 @@ final class VaultModel: ObservableObject {
                 state = .needsSetup
                 return
             }
-            rawEntries = entries
-            items = entries.map { entry in
-                VaultItem(
-                    id: entry.id,
-                    platform: entry.platform,
-                    label: entry.label,
-                    note: entry.note,
-                    plaintext: crypto.decrypt(entry.cipher, using: key)
-                )
-            }
+            apply(entries: entries, key: key)
             state = .unlocked
         } catch {
-            state = .error("无法从服务器加载：\(error.localizedDescription)")
+            // Keep showing whatever we already have on a transient failure —
+            // only go to the error screen when there is nothing to show.
+            if items.isEmpty {
+                state = .error("无法从服务器加载：\(error.localizedDescription)")
+            }
         }
+    }
+
+    /// Background re-sync after a successful write. Never flips the UI into
+    /// the error state — a hiccup here must not make an edit look lost.
+    private func refreshSilently() async {
+        guard state != .needsSetup, let key = crypto.loadVaultKey() else { return }
+        guard let entries = try? await APIClient(config: serverConfig).listKeys() else { return }
+        apply(entries: entries, key: key)
     }
 
     func saveNew(platform: String, label: String, key: String, note: String) async throws {
@@ -99,9 +134,12 @@ final class VaultModel: ObservableObject {
             throw VaultError.keychainUnavailable(0)
         }
         let cipher = try crypto.encrypt(key, using: vaultKey)
-        _ = try await APIClient(config: serverConfig)
+        let created = try await APIClient(config: serverConfig)
             .createKey(CreateKeyRequest(platform: platform, label: label, note: note, cipher: cipher))
-        await refresh()
+        // Apply locally right away so the GUI updates instantly.
+        rawEntries.append(created)
+        apply(entries: rawEntries, key: vaultKey)
+        Task { await refreshSilently() }
     }
 
     func update(_ item: VaultItem, platform: String, label: String,
@@ -110,18 +148,30 @@ final class VaultModel: ObservableObject {
             throw VaultError.keychainUnavailable(0)
         }
         let cipher = try crypto.encrypt(key, using: vaultKey)
-        _ = try await APIClient(config: serverConfig).updateKey(
+        let updated = try await APIClient(config: serverConfig).updateKey(
             id: item.id,
             body: CreateKeyRequest(platform: platform, label: label, note: note, cipher: cipher))
-        await refresh()
+        // Reflect the server's response immediately; no extra round trip needed
+        // for the GUI to show the edited values.
+        if let index = rawEntries.firstIndex(where: { $0.id == updated.id }) {
+            rawEntries[index] = updated
+        } else {
+            rawEntries.append(updated)
+        }
+        apply(entries: rawEntries, key: vaultKey)
+        Task { await refreshSilently() }
     }
 
     func delete(_ item: VaultItem) async {
         do {
             try await APIClient(config: serverConfig).deleteKey(id: item.id)
-            await refresh()
+            rawEntries.removeAll { $0.id == item.id }
+            if let vaultKey = crypto.loadVaultKey() {
+                apply(entries: rawEntries, key: vaultKey)
+            }
+            Task { await refreshSilently() }
         } catch {
-            state = .error("删除失败：\(error.localizedDescription)")
+            // Keep the list as-is; the row stays so the user can retry.
         }
     }
 

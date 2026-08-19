@@ -74,8 +74,14 @@ struct KeyManagementTab: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                 } else {
-                    List(vault.filteredItems) { item in
-                        KeyRow(item: item) { editingItem = $0 }
+                    List {
+                        ForEach(VaultModel.groups(from: vault.filteredItems)) { group in
+                            Section(group.platform) {
+                                ForEach(group.items) { item in
+                                    KeyRow(item: item) { editingItem = $0 }
+                                }
+                            }
+                        }
                     }
                     .listStyle(.inset)
                 }

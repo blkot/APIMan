@@ -66,9 +66,16 @@ struct MenuBarView: View {
                 .frame(maxWidth: .infinity, minHeight: 120)
             } else {
                 ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(vault.filteredItems) { item in
-                            KeyRow(item: item) { editingItem = $0 }
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(VaultModel.groups(from: vault.filteredItems)) { group in
+                            Text(group.platform)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 10)
+                                .padding(.top, 6)
+                            ForEach(group.items) { item in
+                                KeyRow(item: item) { editingItem = $0 }
+                            }
                         }
                     }
                     .padding(.vertical, 4)
