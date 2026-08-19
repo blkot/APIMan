@@ -52,7 +52,7 @@ struct SettingsView: View {
 
             HStack {
                 Spacer()
-                Button("取消") { dismiss() }
+                Button("关闭") { dismiss() }
                 Button(saving ? "保存中…" : "保存并刷新") { save() }
                     .buttonStyle(.borderedProminent)
                     .disabled(saving)
@@ -94,8 +94,6 @@ struct SettingsView: View {
             } else {
                 statusMessage = "已保存 ✓ 连接正常"
                 statusIsError = false
-                try? await Task.sleep(nanoseconds: 800_000_000)
-                dismiss()
             }
         }
     }

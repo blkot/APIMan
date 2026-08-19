@@ -6,6 +6,7 @@ struct MenuBarView: View {
     @EnvironmentObject var vault: VaultModel
     @EnvironmentObject var comms: AppComms
     @State private var showAdd = false
+    @State private var showSettings = false
     @State private var editingItem: VaultItem?
 
     var body: some View {
@@ -16,7 +17,7 @@ struct MenuBarView: View {
             case .needsSetup:
                 SetupView()
             case .error(let message):
-                ErrorView(message: message, showSettings: $comms.showSettings)
+                ErrorView(message: message, showSettings: $showSettings)
             case .unlocked:
                 content
             }
@@ -24,12 +25,21 @@ struct MenuBarView: View {
         .frame(width: 360)
         .sheet(isPresented: $showAdd) { AddKeyView() }
         .sheet(item: $editingItem) { item in EditKeyView(item: item) }
-        .sheet(isPresented: $comms.showSettings) { SettingsView() }
+        .sheet(isPresented: $showSettings) { SettingsView() }
         // Right-click on empty popover background: settings / quit.
         .contextMenu {
-            Button("设置…") { comms.showSettings = true }
+            Button("设置…") { showSettings = true }
             Divider()
             Button("退出 APIMan") { NSApplication.shared.terminate(nil) }
+        }
+        // Bridge: the menu bar icon's native right-click menu lives outside
+        // this view tree and requests settings through AppComms; mirror that
+        // into the local @State that actually drives the sheet.
+        .onChange(of: comms.showSettings) { requested in
+            if requested {
+                showSettings = true
+                comms.showSettings = false
+            }
         }
     }
 
@@ -79,7 +89,7 @@ struct MenuBarView: View {
 
             HStack {
                 Button {
-                    comms.showSettings = true
+                    showSettings = true
                 } label: {
                     Image(systemName: "gearshape")
                 }
