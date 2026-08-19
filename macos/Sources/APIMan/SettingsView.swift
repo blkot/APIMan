@@ -8,9 +8,11 @@ struct SettingsView: View {
 
     @State private var baseURL = ""
     @State private var token = ""
-    @State private var saved = false
     @State private var showExport = false
     @State private var showImport = false
+    @State private var saving = false
+    @State private var statusMessage: String?
+    @State private var statusIsError = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -42,27 +44,18 @@ struct SettingsView: View {
                 Button("从备份恢复…") { showImport = true }
             }
 
-            if saved {
-                Text("已保存")
+            if let statusMessage {
+                Text(statusMessage)
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(statusIsError ? Color.red : .green)
             }
 
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }
-                Button("保存并刷新") {
-                    vault.serverConfig = ServerConfig(
-                        baseURL: baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")),
-                        token: token.trimmingCharacters(in: .whitespaces))
-                    saved = true
-                    Task {
-                        vault.state = .unlocked
-                        await vault.refresh()
-                    }
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
+                Button(saving ? "保存中…" : "保存并刷新") { save() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(saving)
             }
         }
         .padding(16)
@@ -73,5 +66,37 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showExport) { ExportView() }
         .sheet(isPresented: $showImport) { ImportView() }
+    }
+
+    private func save() {
+        let trimmedBase = baseURL.trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmedBase.isEmpty else {
+            statusMessage = "服务器地址不能为空"
+            statusIsError = true
+            return
+        }
+        // Persist immediately (didSet writes to UserDefaults), then verify.
+        vault.serverConfig = ServerConfig(
+            baseURL: trimmedBase,
+            token: token.trimmingCharacters(in: .whitespaces))
+        saving = true
+        statusMessage = "正在保存并刷新…"
+        statusIsError = false
+
+        Task { @MainActor in
+            vault.state = .unlocked
+            await vault.refresh()
+            saving = false
+            if case .error(let message) = vault.state {
+                statusMessage = "已保存，但连接失败：\(message)"
+                statusIsError = true
+            } else {
+                statusMessage = "已保存 ✓ 连接正常"
+                statusIsError = false
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                dismiss()
+            }
+        }
     }
 }
