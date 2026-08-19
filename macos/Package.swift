@@ -17,8 +17,9 @@ let package = Package(
             name: "APIMan",
             path: "Sources/APIMan",
             resources: [
-                // Provider icons: Icons/<slug>.png, see Icons/README.md
-                .process("Icons")
+                // Provider icons: Icons/<slug>.png, see Icons/README.md.
+                // .copy (not .process) keeps the Icons/ subdirectory intact.
+                .copy("Icons")
             ]
         ),
         .testTarget(
