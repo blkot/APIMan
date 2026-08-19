@@ -4,8 +4,8 @@ import SwiftUI
 /// Main menu bar popover content: search + list of keys + add / settings.
 struct MenuBarView: View {
     @EnvironmentObject var vault: VaultModel
+    @EnvironmentObject var comms: AppComms
     @State private var showAdd = false
-    @State private var showSettings = false
     @State private var editingItem: VaultItem?
 
     var body: some View {
@@ -16,7 +16,7 @@ struct MenuBarView: View {
             case .needsSetup:
                 SetupView()
             case .error(let message):
-                ErrorView(message: message, showSettings: $showSettings)
+                ErrorView(message: message, showSettings: $comms.showSettings)
             case .unlocked:
                 content
             }
@@ -24,7 +24,13 @@ struct MenuBarView: View {
         .frame(width: 360)
         .sheet(isPresented: $showAdd) { AddKeyView() }
         .sheet(item: $editingItem) { item in EditKeyView(item: item) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $comms.showSettings) { SettingsView() }
+        // Right-click on empty popover background: settings / quit.
+        .contextMenu {
+            Button("设置…") { comms.showSettings = true }
+            Divider()
+            Button("退出 APIMan") { NSApplication.shared.terminate(nil) }
+        }
     }
 
     private var content: some View {
@@ -73,7 +79,7 @@ struct MenuBarView: View {
 
             HStack {
                 Button {
-                    showSettings = true
+                    comms.showSettings = true
                 } label: {
                     Image(systemName: "gearshape")
                 }

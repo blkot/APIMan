@@ -4,11 +4,15 @@ import SwiftUI
 @main
 struct APIManApp: App {
     @StateObject private var vault = VaultModel()
+    @StateObject private var comms = AppComms()
 
     var body: some Scene {
-        MenuBarExtra("APIMan", systemImage: "key.fill") {
+        MenuBarExtra {
             MenuBarView()
                 .environmentObject(vault)
+                .environmentObject(comms)
+        } label: {
+            MenuBarIconLabel(comms: comms)
         }
         .menuBarExtraStyle(.window)
         // LSUIElement apps have no menu bar, so add an explicit Quit (⌘Q); a
