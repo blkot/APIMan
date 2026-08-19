@@ -21,6 +21,9 @@ struct MenuBarView: View {
             }
         }
         .frame(width: 360)
+        .sheet(isPresented: $showAdd) { AddKeyView() }
+        .sheet(item: $editingItem) { item in EditKeyView(item: item) }
+        .sheet(isPresented: $showSettings) { SettingsView() }
     }
 
     private var content: some View {
@@ -91,9 +94,6 @@ struct MenuBarView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
-        .sheet(isPresented: $showAdd) { AddKeyView() }
-        .sheet(item: $editingItem) { item in EditKeyView(item: item) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
     }
 }
 
