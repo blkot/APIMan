@@ -1,9 +1,94 @@
 import SwiftUI
 
-/// The conventional settings window: server connection, master password
-/// setup/unlock, backup export/import, and clipboard behavior. Opened from
-/// the menu bar until the vault is connected & unlocked.
+/// The conventional main window: a full management console. All APIMan
+/// features live here — the menu bar popover is only a quick-copy shortcut
+/// for the vault.
 struct MainWindowView: View {
+    var body: some View {
+        TabView {
+            KeyManagementTab()
+                .tabItem { Label("密钥", systemImage: "key") }
+            ConnectionTab()
+                .tabItem { Label("连接", systemImage: "network") }
+            BackupTab()
+                .tabItem { Label("备份", systemImage: "externaldrive") }
+        }
+        .padding(16)
+        .frame(minWidth: 620, minHeight: 440)
+    }
+}
+
+// MARK: - Keys
+
+struct KeyManagementTab: View {
+    @EnvironmentObject var vault: VaultModel
+    @State private var showAdd = false
+    @State private var editingItem: VaultItem?
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("API Key 管理")
+                    .font(.title2.weight(.semibold))
+                Spacer()
+                Button {
+                    Task { await vault.refresh() }
+                } label: {
+                    Label("刷新", systemImage: "arrow.clockwise")
+                }
+                Button {
+                    showAdd = true
+                } label: {
+                    Label("添加 key", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+            HStack {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("搜索平台 / 名称…", text: $vault.searchText)
+                    .textFieldStyle(.roundedBorder)
+            }
+
+            switch vault.state {
+            case .loading:
+                Spacer()
+                ProgressView()
+                Spacer()
+            case .needsSetup, .error:
+                Spacer()
+                Label("请先完成连接与解锁", systemImage: "lock")
+                    .font(.headline)
+                Text("切换到「连接」标签页，配置服务器地址、Token 并设置主密码")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            case .unlocked:
+                if vault.filteredItems.isEmpty {
+                    Spacer()
+                    Label("还没有 key", systemImage: "key.slash")
+                        .font(.headline)
+                    Text("点右上角「添加 key」保存第一个，或搜索别的名称")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                } else {
+                    List(vault.filteredItems) { item in
+                        KeyRow(item: item) { editingItem = $0 }
+                    }
+                    .listStyle(.inset)
+                }
+            }
+        }
+        .sheet(isPresented: $showAdd) { AddKeyView() }
+        .sheet(item: $editingItem) { item in EditKeyView(item: item) }
+    }
+}
+
+// MARK: - Connection
+
+struct ConnectionTab: View {
     @EnvironmentObject var vault: VaultModel
 
     @State private var baseURL = ""
@@ -13,50 +98,29 @@ struct MainWindowView: View {
     @State private var working = false
     @State private var statusMessage: String?
     @State private var statusIsError = false
-    @State private var showExport = false
-    @State private var showImport = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                header
+        VStack(alignment: .leading, spacing: 16) {
+            Text("连接与解锁")
+                .font(.title2.weight(.semibold))
 
-                if vault.state == .needsSetup {
-                    masterPasswordSection
-                }
-
-                connectionSection
-
-                if vault.state == .unlocked {
-                    unlockedBadge
-                }
-
-                backupSection
-                miscSection
+            if vault.state == .needsSetup {
+                masterPasswordSection
             }
-            .padding(20)
+
+            connectionSection
+
+            if vault.state == .unlocked {
+                Label("已连接并解锁 ✓ 可以开始使用", systemImage: "lock.open")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            }
+
+            Spacer()
         }
-        .frame(minWidth: 420, minHeight: 500)
         .onAppear {
             baseURL = vault.serverConfig.baseURL
             token = vault.serverConfig.token
-        }
-        .sheet(isPresented: $showExport) { ExportView() }
-        .sheet(isPresented: $showImport) { ImportView() }
-    }
-
-    private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "key.fill")
-                .font(.system(size: 24))
-                .foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("APIMan").font(.title2.weight(.semibold))
-                Text("连接并解锁后，菜单栏即可取用你的 API Key")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
         }
     }
 
@@ -74,9 +138,6 @@ struct MainWindowView: View {
             Button("设置主密码") { setupMasterPassword() }
                 .buttonStyle(.borderedProminent)
                 .disabled(password.isEmpty || confirm.isEmpty)
-            Text("设置后，再在下方填写服务器并点击「保存并连接」。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
@@ -86,7 +147,7 @@ struct MainWindowView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("服务器连接")
                 .font(.headline)
-            Text("你的 NAS 上部署的后端地址和 API Token")
+            Text("你 NAS 上后端服务的地址和 API Token")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             TextField("http://192.168.1.10:8080", text: $baseURL)
@@ -107,41 +168,6 @@ struct MainWindowView: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
     }
-
-    private var unlockedBadge: some View {
-        Label("已连接并解锁 ✓ 可以关闭本窗口，在菜单栏取用 key", systemImage: "lock.open")
-            .font(.caption)
-            .foregroundStyle(.green)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var backupSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("备份")
-                .font(.headline)
-            HStack(spacing: 8) {
-                Button("导出备份…") { showExport = true }
-                Button("从备份恢复…") { showImport = true }
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
-    }
-
-    private var miscSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("通用")
-                .font(.headline)
-            Toggle("复制后 20 秒自动还原剪贴板", isOn: $vault.restoreClipboard)
-                .onChange(of: vault.restoreClipboard) { _ in
-                    vault.persistClipboardPreference()
-                }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
-    }
-
-    // MARK: - Actions
 
     private func setupMasterPassword() {
         guard password.count >= 8 else {
@@ -167,7 +193,6 @@ struct MainWindowView: View {
             showStatus("服务器地址不能为空", isError: true)
             return
         }
-        // Persist immediately, then verify in the background.
         vault.serverConfig = ServerConfig(
             baseURL: trimmed,
             token: token.trimmingCharacters(in: .whitespaces))
@@ -180,7 +205,7 @@ struct MainWindowView: View {
             working = false
             switch vault.state {
             case .unlocked:
-                showStatus("已连接并解锁 ✓ 可以关闭本窗口", isError: false)
+                showStatus("已连接并解锁 ✓ 可以开始使用", isError: false)
             case .needsSetup:
                 showStatus("请先在上方设置主密码", isError: true)
             case .error(let message):
@@ -194,5 +219,40 @@ struct MainWindowView: View {
     private func showStatus(_ message: String, isError: Bool) {
         statusMessage = message
         statusIsError = isError
+    }
+}
+
+// MARK: - Backup
+
+struct BackupTab: View {
+    @EnvironmentObject var vault: VaultModel
+    @State private var showExport = false
+    @State private var showImport = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("备份与通用")
+                .font(.title2.weight(.semibold))
+            Text("备份文件用导出密码加密（PBKDF2 + AES-GCM 保护你的主密钥），换设备时用它恢复。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            HStack(spacing: 8) {
+                Button("导出备份…") { showExport = true }
+                Button("从备份恢复…") { showImport = true }
+            }
+
+            Divider()
+                .padding(.vertical, 4)
+
+            Toggle("复制后 20 秒自动还原剪贴板", isOn: $vault.restoreClipboard)
+                .onChange(of: vault.restoreClipboard) { _ in
+                    vault.persistClipboardPreference()
+                }
+
+            Spacer()
+        }
+        .sheet(isPresented: $showExport) { ExportView() }
+        .sheet(isPresented: $showImport) { ImportView() }
     }
 }

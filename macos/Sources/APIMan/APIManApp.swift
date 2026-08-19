@@ -31,6 +31,6 @@ struct APIManApp: App {
             MainWindowView()
                 .environmentObject(vault)
         }
-        .defaultSize(width: 440, height: 560)
+        .defaultSize(width: 720, height: 540)
     }
 }
