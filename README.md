@@ -42,16 +42,16 @@ go test ./...                                            # 跑测试
 
 ```bash
 cd server
-cp .env.example .env       # 用 openssl rand -hex 32 生成 API_TOKEN 填进去
-docker compose up -d --build        # 本机/ NAS 编译镜像
-# 或者直接拉 CI 自动构建好的镜像（见下）：
-# docker run -d --name apiman -p 8080:8080 \
-#   -e API_TOKEN=$(cat .env | awk -F= '/API_TOKEN/{print $2}') \
-#   -v $(pwd)/data:/data ghcr.io/blkot/apiman:latest
+cp .env.example .env        # 用 openssl rand -hex 32 生成 API_TOKEN 填进去
+docker login ghcr.io --username <你的GitHub用户名> --password <含 read:packages 的token>
+docker compose up -d        # 拉取 CI 构建好的镜像并启动
 ```
 
-- 每次推送到 GitHub main 分支，Actions 会自动跑后端/客户端测试，并把镜像推到 `ghcr.io/blkot/apiman`（`latest` + commit sha 两个 tag），支持 linux/amd64 和 arm64。
-- 如果你在 Apple Silicon Mac 上替 NAS（Intel J4125 = linux/amd64）构建镜像：
+镜像由 GitHub Actions 在每次推送时用**同一份 `server/Dockerfile`** 构建并推到 `ghcr.io/blkot/apiman`（`latest` + commit sha 两个 tag，linux/amd64 + arm64）——NAS 上跑的与 CI 测试过的完全是同一个产物。
+
+- 仓库是私有的，GHCR 镜像默认也是私有包，所以 NAS 上要先 `docker login ghcr.io`（用有 `read:packages` 权限的 token）。也可以只在 .env 里改 `APIMAN_IMAGE` 钉住某个 commit。
+- 离线或 CI 还没跑过时，可回退为本地构建（同一份 Dockerfile）：`.env` 里设 `APIMAN_IMAGE=apiman-server:latest` 并给 compose 里的 `build: .` 去掉注释，然后 `docker compose up -d --build`。
+- 在 Apple Silicon Mac 上替 NAS（Intel J4125 = linux/amd64）交叉构建镜像：
   `docker build --platform linux/amd64 -t apiman-server .`
 - 数据库落在 `server/data/apiman.db`（compose 里映射到容器 `/data`）。
 - 把 NAS 的 `8080` 端口在路由器/防火墙开放给局域网，或给 mac 填 NAS 的局域网 IP，例如 `http://192.168.1.10:8080`。

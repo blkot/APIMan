@@ -1,21 +1,37 @@
-# APIMan on your NAS. On a 32-bit-era J4125 NAS go with docker compose.
+# APIMan on your NAS (e.g. Intel J4125 / linux/amd64).
 #
-#   1. Generate a token:  openssl rand -hex 32
-#   2. Put it in .env  (see .env.example)
-#   3. docker compose up -d --build
+#   1. Generate a token:   openssl rand -hex 32
+#   2. Put it in .env      (see .env.example)
+#   3. docker compose up -d
 #
-# The SQLite DB lives in ./data (mounted as /data), keep that directory
-# backed up — it contains your encrypted vault plus the per-entry blobs.
+# The image is pulled from GHCR, where GitHub Actions builds it from the same
+# Dockerfile on every push — so the NAS runs exactly the artifact CI built and
+# tested, not a second local build. To pull a private GHCR package the NAS
+# must authenticate once:
+#
+#     docker login ghcr.io --username <GitHub用户名> --password <含 read:packages 权限的 token>
+#
+# If you're offline, or before CI has run its first build, fall back to
+# building locally from the identical Dockerfile: uncomment `build: .` below
+# and use `docker compose up -d --build`.
+#
+# The SQLite DB lives in ./data (mounted as /data) — back that directory up;
+# it contains your encrypted vault entries.
 
 services:
   apiman:
-    build: .
-    image: apiman-server:latest
+    # Prebuilt by CI (same server/Dockerfile). Override via .env to pin a
+    # specific commit, e.g. APIMAN_IMAGE=ghcr.io/blkot/apiman:<commit-sha>.
+    # If the repo moves to another GitHub account, update the image owner.
+    image: ${APIMAN_IMAGE:-ghcr.io/blkot/apiman:latest}
+    # build: .
     container_name: apiman
     restart: unless-stopped
     ports:
       - "8080:8080"
     environment:
+      # Server listen address inside the container (empty host = all
+      # interfaces); the port must match the container side of "8080:8080".
       - ADDR=:8080
       - DB_PATH=/data/apiman.db
       - API_TOKEN=${API_TOKEN:?set API_TOKEN in .env}
