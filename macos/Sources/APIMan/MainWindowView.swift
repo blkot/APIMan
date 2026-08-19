@@ -98,9 +98,14 @@ struct KeyManagementTab: View {
                 } else {
                     List {
                         ForEach(VaultModel.groups(from: vault.filteredItems)) { group in
-                            Section(group.platform) {
+                            Section {
                                 ForEach(group.items) { item in
                                     KeyRow(item: item) { editingItem = $0 }
+                                }
+                            } header: {
+                                HStack(spacing: 4) {
+                                    PlatformIcon(platform: group.platform, size: 14)
+                                    Text(group.platform)
                                 }
                             }
                         }

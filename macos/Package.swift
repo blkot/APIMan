@@ -15,7 +15,11 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "APIMan",
-            path: "Sources/APIMan"
+            path: "Sources/APIMan",
+            resources: [
+                // Provider icons: Icons/<slug>.png, see Icons/README.md
+                .process("Icons")
+            ]
         ),
         .testTarget(
             name: "APIManTests",

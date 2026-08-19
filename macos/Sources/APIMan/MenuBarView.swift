@@ -68,11 +68,14 @@ struct MenuBarView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(VaultModel.groups(from: vault.filteredItems)) { group in
-                            Text(group.platform)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 10)
-                                .padding(.top, 6)
+                            HStack(spacing: 4) {
+                                PlatformIcon(platform: group.platform, size: 13)
+                                Text(group.platform)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.top, 6)
                             ForEach(group.items) { item in
                                 KeyRow(item: item) { editingItem = $0 }
                             }
@@ -151,6 +154,7 @@ struct KeyRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            PlatformIcon(platform: item.platform, size: 18)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.platform)
                     .font(.system(size: 13, weight: .medium))
