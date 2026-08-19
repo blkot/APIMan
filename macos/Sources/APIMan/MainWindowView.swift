@@ -24,6 +24,8 @@ struct KeyManagementTab: View {
     @EnvironmentObject var vault: VaultModel
     @State private var showAdd = false
     @State private var editingItem: VaultItem?
+    @State private var showImport = false
+    @State private var confirmDeleteUndecryptable = false
 
     var body: some View {
         VStack(spacing: 10) {
@@ -66,12 +68,24 @@ struct KeyManagementTab: View {
                 Spacer()
             case .unlocked:
                 if vault.undecryptableCount > 0 {
-                    Label(
-                        "\(vault.undecryptableCount) 个条目无法解密：本机主密码与服务器数据不匹配。若你有备份文件，请到「备份」标签页「从备份恢复」找回正确的主密钥。",
-                        systemImage: "exclamationmark.triangle")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(
+                            "\(vault.undecryptableCount) 个条目无法用当前主密码解密（主密钥不匹配）",
+                            systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Text("如果你有备份文件，先「从备份恢复」找回正确的主密钥；没有备份则这些条目已不可读，只能删除后重新添加。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Button("从备份恢复…") { showImport = true }
+                            Button("删除无法解密的条目") { confirmDeleteUndecryptable = true }
+                                .tint(.red)
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
                 }
                 if vault.filteredItems.isEmpty {
                     Spacer()
@@ -97,6 +111,15 @@ struct KeyManagementTab: View {
         }
         .sheet(isPresented: $showAdd) { AddKeyView() }
         .sheet(item: $editingItem) { item in EditKeyView(item: item) }
+        .sheet(isPresented: $showImport) { ImportView() }
+        .alert("删除无法解密的条目？", isPresented: $confirmDeleteUndecryptable) {
+            Button("删除 \(vault.undecryptableCount) 条", role: .destructive) {
+                Task { _ = await vault.deleteUndecryptable() }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("这些条目无法用当前主密钥解密，删除后无法恢复。")
+        }
     }
 }
 

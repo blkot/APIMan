@@ -195,6 +195,32 @@ final class VaultModel: ObservableObject {
         }
     }
 
+    /// Removes every entry that can't be decrypted with the current vault key
+    /// (they are unreadable anyway). Returns how many were deleted.
+    @discardableResult
+    func deleteUndecryptable() async -> Int {
+        let doomed = items.filter { $0.plaintext == nil }
+        var deleted = 0
+        for item in doomed {
+            do {
+                try await APIClient(config: serverConfig).deleteKey(id: item.id)
+                deleted += 1
+            } catch {
+                AppLog.error("delete undecryptable failed: id=\(item.id) \(error.localizedDescription)")
+            }
+        }
+        if deleted > 0 {
+            let doomedIDs = Set(doomed.map(\.id))
+            rawEntries.removeAll { doomedIDs.contains($0.id) }
+            if let vaultKey = crypto.loadVaultKey() {
+                apply(entries: rawEntries, key: vaultKey)
+            }
+            Task { await refreshSilently() }
+            AppLog.info("deleted \(deleted) undecryptable entries")
+        }
+        return deleted
+    }
+
     // MARK: - Copy
 
     func copy(_ item: VaultItem) {
