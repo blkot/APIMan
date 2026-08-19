@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Main menu bar popover content: search + list of keys + add / settings.
@@ -90,6 +91,15 @@ struct MenuBarView: View {
                 }
                 .buttonStyle(.borderless)
                 .font(.caption)
+
+                Button {
+                    NSApplication.shared.terminate(nil)
+                } label: {
+                    Image(systemName: "power")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("退出 APIMan (⌘Q)")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
