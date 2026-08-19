@@ -1,12 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Main menu bar popover content: search + list of keys + add / settings.
+/// Main menu bar popover. When connected & unlocked it shows the key list;
+/// otherwise a short prompt pointing at the main window for setup/connection.
 struct MenuBarView: View {
     @EnvironmentObject var vault: VaultModel
-    @EnvironmentObject var comms: AppComms
+    @Environment(\.openWindow) private var openWindow
     @State private var showAdd = false
-    @State private var showSettings = false
     @State private var editingItem: VaultItem?
 
     var body: some View {
@@ -14,10 +14,10 @@ struct MenuBarView: View {
             switch vault.state {
             case .loading:
                 ProgressView().padding()
-            case .needsSetup:
-                SetupView()
-            case .error(let message):
-                ErrorView(message: message, showSettings: $showSettings)
+            case .needsSetup, .error:
+                ConnectPromptView {
+                    openWindow(id: "main")
+                }
             case .unlocked:
                 content
             }
@@ -25,21 +25,11 @@ struct MenuBarView: View {
         .frame(width: 360)
         .sheet(isPresented: $showAdd) { AddKeyView() }
         .sheet(item: $editingItem) { item in EditKeyView(item: item) }
-        .sheet(isPresented: $showSettings) { SettingsView() }
         // Right-click on empty popover background: settings / quit.
         .contextMenu {
-            Button("设置…") { showSettings = true }
+            Button("打开设置…") { openWindow(id: "main") }
             Divider()
             Button("退出 APIMan") { NSApplication.shared.terminate(nil) }
-        }
-        // Bridge: the menu bar icon's native right-click menu lives outside
-        // this view tree and requests settings through AppComms; mirror that
-        // into the local @State that actually drives the sheet.
-        .onChange(of: comms.showSettings) { requested in
-            if requested {
-                showSettings = true
-                comms.showSettings = false
-            }
         }
     }
 
@@ -89,7 +79,7 @@ struct MenuBarView: View {
 
             HStack {
                 Button {
-                    showSettings = true
+                    openWindow(id: "main")
                 } label: {
                     Image(systemName: "gearshape")
                 }
@@ -120,6 +110,28 @@ struct MenuBarView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
         }
+    }
+}
+
+/// Shown in the popover before the vault is connected & unlocked.
+struct ConnectPromptView: View {
+    let openWindow: () -> Void
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "key.slash")
+                .font(.system(size: 26))
+                .foregroundStyle(.secondary)
+            Text("尚未完成连接与解锁")
+                .font(.headline)
+            Text("请在主窗口配置服务器地址、Token，并设置/解锁主密码")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("打开主窗口") { openWindow() }
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(20)
     }
 }
 
@@ -178,87 +190,5 @@ struct KeyRow: View {
                 Task { await vault.delete(item) }
             }
         }
-    }
-}
-
-/// First-run view: set up the master password that derives the vault key.
-struct SetupView: View {
-    @EnvironmentObject var vault: VaultModel
-    @State private var password = ""
-    @State private var confirm = ""
-    @State private var errorMessage: String?
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "key.fill")
-                .font(.system(size: 34))
-                .foregroundStyle(.tint)
-            Text("首次使用，设置主密码")
-                .font(.headline)
-            Text("密码仅用于在本机生成你的加密密钥，不会上传")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            SecureField("主密码（至少 8 位）", text: $password)
-                .textFieldStyle(.roundedBorder)
-            SecureField("再次输入确认", text: $confirm)
-                .textFieldStyle(.roundedBorder)
-
-            if let errorMessage {
-                Text(errorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            Button("开始使用") {
-                activate()
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(password.isEmpty || confirm.isEmpty)
-        }
-        .padding(16)
-    }
-
-    private func activate() {
-        guard password.count >= 8 else {
-            errorMessage = "密码至少 8 位"
-            return
-        }
-        guard password == confirm else {
-            errorMessage = "两次输入不一致"
-            return
-        }
-        do {
-            try vault.setup(masterPassword: password)
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-}
-
-/// Error view shown when the server can't be reached / auth fails.
-struct ErrorView: View {
-    let message: String
-    @Binding var showSettings: Bool
-    @EnvironmentObject var vault: VaultModel
-
-    var body: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 28))
-                .foregroundStyle(.orange)
-            Text(message)
-                .font(.caption)
-                .multilineTextAlignment(.center)
-            HStack {
-                Button("去设置") { showSettings = true }
-                Button("重试") {
-                    vault.state = .unlocked
-                    Task { await vault.refresh() }
-                }
-            }
-            .controlSize(.small)
-        }
-        .padding(16)
     }
 }

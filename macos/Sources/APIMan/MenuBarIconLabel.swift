@@ -1,24 +1,36 @@
 import AppKit
 import SwiftUI
 
-/// Coordinates presenting sheets from outside SwiftUI — the status item's
-/// right-click menu has no view to attach a sheet to, so it flips this flag
-/// and MenuBarView presents while binding to it.
+/// Bridges opening the main window from places outside the SwiftUI view tree
+/// (the status item's AppKit right-click menu). The action is captured from
+/// the menu bar icon's label view, which is instantiated at launch.
 @MainActor
-final class AppComms: ObservableObject {
-    @Published var showSettings = false
+final class WindowOpener {
+    static let shared = WindowOpener()
+    var openWindow: OpenWindowAction?
+    func openMain() { openWindow?(id: "main") }
 }
 
 /// The menu bar icon itself. Left-click toggles the popover (handled by the
 /// status button); right-click pops a native menu with 设置 / 退出 APIMan.
+/// On first launch it also opens the main window so the user can connect.
 struct MenuBarIconLabel: View {
-    @ObservedObject var comms: AppComms
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         Image(systemName: "key.fill")
             .background(StatusItemRightClickOverlay {
-                comms.showSettings = true
+                WindowOpener.shared.openMain()
             })
+            .onAppear {
+                WindowOpener.shared.openWindow = openWindow
+                if UserDefaults.standard.bool(forKey: "didShowMain") == false {
+                    UserDefaults.standard.set(true, forKey: "didShowMain")
+                    DispatchQueue.main.async {
+                        openWindow(id: "main")
+                    }
+                }
+            }
     }
 }
 

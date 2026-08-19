@@ -4,15 +4,13 @@ import SwiftUI
 @main
 struct APIManApp: App {
     @StateObject private var vault = VaultModel()
-    @StateObject private var comms = AppComms()
 
     var body: some Scene {
         MenuBarExtra {
             MenuBarView()
                 .environmentObject(vault)
-                .environmentObject(comms)
         } label: {
-            MenuBarIconLabel(comms: comms)
+            MenuBarIconLabel()
         }
         .menuBarExtraStyle(.window)
         // LSUIElement apps have no menu bar, so add an explicit Quit (⌘Q); a
@@ -25,5 +23,14 @@ struct APIManApp: App {
                 .keyboardShortcut("q")
             }
         }
+
+        // Conventional window for connection & settings (server, token,
+        // master password, backup). The menu bar only shows keys after this
+        // has been completed once.
+        Window("APIMan", id: "main") {
+            MainWindowView()
+                .environmentObject(vault)
+        }
+        .defaultSize(width: 440, height: 560)
     }
 }
