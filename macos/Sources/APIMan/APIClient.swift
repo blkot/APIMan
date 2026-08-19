@@ -9,6 +9,8 @@ enum APIError: Error, LocalizedError {
     case invalidURL
     case badStatus(Int)
     case decodingFailed(String)
+    case connectionUnreachable
+    case connectionFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -16,6 +18,9 @@ enum APIError: Error, LocalizedError {
         case .badStatus(let code):
             return code == 401 ? "鉴权失败，请检查 API Token" : "服务器返回错误（HTTP \(code)）"
         case .decodingFailed(let message): return "响应解析失败：\(message)"
+        case .connectionUnreachable:
+            return "无法连接到服务器。请确认：Docker 容器已启动且健康（docker ps / compose up）、端口已映射、地址端口正确，并已通过防火墙放行。"
+        case .connectionFailed(let message): return message
         }
     }
 }
@@ -38,9 +43,31 @@ struct APIClient {
         return req
     }
 
+    private func perform(_ req: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await URLSession.shared.data(for: req)
+        } catch {
+            throw Self.mapRequestError(error)
+        }
+    }
+
+    private static func mapRequestError(_ error: Error) -> Error {
+        guard let urlError = error as? URLError else { return error }
+        switch urlError.code {
+        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost:
+            return APIError.connectionUnreachable
+        case .timedOut:
+            return APIError.connectionFailed("连接超时，请检查网络或服务器")
+        case .notConnectedToInternet:
+            return APIError.connectionFailed("当前没有可用网络连接")
+        default:
+            return APIError.connectionFailed(urlError.localizedDescription)
+        }
+    }
+
     func listKeys() async throws -> [KeyEntry] {
         let req = try request("GET", path: "api/keys")
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await perform(req)
         try validate(resp)
         do {
             return try JSONDecoder.apiman().decode([KeyEntry].self, from: data)
@@ -53,7 +80,7 @@ struct APIClient {
         var req = try request("POST", path: "api/keys")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(body)
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await perform(req)
         try validate(resp)
         return try JSONDecoder.apiman().decode(KeyEntry.self, from: data)
     }
@@ -62,14 +89,14 @@ struct APIClient {
         var req = try request("PUT", path: "api/keys/\(id)")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(body)
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await perform(req)
         try validate(resp)
         return try JSONDecoder.apiman().decode(KeyEntry.self, from: data)
     }
 
     func deleteKey(id: String) async throws {
         let req = try request("DELETE", path: "api/keys/\(id)")
-        let (_, resp) = try await URLSession.shared.data(for: req)
+        let (_, resp) = try await perform(req)
         try validate(resp)
     }
 

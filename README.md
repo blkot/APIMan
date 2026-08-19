@@ -57,6 +57,14 @@ docker compose up -d        # 拉取 CI 构建好的镜像并启动
 - 把 NAS 的 `8080` 端口在路由器/防火墙开放给局域网，或给 mac 填 NAS 的局域网 IP，例如 `http://192.168.1.10:8080`。
 - **只有加密数据走网络，明文 key 永不离开你的 Mac。**
 
+### 常见问题排查
+
+- **容器一直在重启（docker ps 显示 restarting）**：先看崩溃原因
+  `docker logs --tail 50 apiman`。最常见两类：
+  - `API_TOKEN environment variable is required` → `.env` 没填或没生效，检查 `docker compose config | grep API_TOKEN`。
+  - `open store: ... permission denied` → `/data` 挂载目录权限问题（老镜像以非 root 运行）。更新到最新镜像：`docker compose pull && docker compose up -d`。
+- **容器是 healthy 但 App 连不上**：确认 `docker ps` 里端口 `0.0.0.0:8080` 已发布、App 里填的地址端口正确（`http://<NAS-IP>:8080`，别漏 http://）、NAS 防火墙已放行 8080。App 的报错现在会明确区分「连不上 / 超时 / 无网络」。
+
 ## macOS 应用
 
 ```bash
