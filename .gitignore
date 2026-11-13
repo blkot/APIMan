@@ -17,3 +17,6 @@ server/certs/
 data/
 .env
 .env.local
+
+# Editor / IDE
+.vscode/
