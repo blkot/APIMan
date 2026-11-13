@@ -109,4 +109,17 @@ final class CryptoStoreTests: XCTestCase {
             }
         }
     }
+
+    func testVaultMetaDecoding() throws {
+        let json = """
+        {"kdf":{"algo":"PBKDF2-HMAC-SHA256","iterations":210000,"salt":"c2FsdA=="},"wrappedKey":"d3JhcHBlZA==","updatedAt":"2026-11-13T12:00:00Z"}
+        """.data(using: .utf8)!
+
+        let meta = try JSONDecoder.apiman().decode(VaultMeta.self, from: json)
+        XCTAssertEqual(meta.kdf.algo, "PBKDF2-HMAC-SHA256")
+        XCTAssertEqual(meta.kdf.iterations, 210_000)
+        XCTAssertEqual(meta.kdf.salt, "c2FsdA==")
+        XCTAssertEqual(meta.wrappedKey, "d3JhcHBlZA==")
+        XCTAssertNotNil(meta.updatedAt)
+    }
 }

@@ -4,20 +4,26 @@ import Security
 
 enum VaultError: Error, LocalizedError {
     case passwordEmpty
+    case passwordTooShort
     case keychainUnavailable(OSStatus)
     case encryptionFailed
     case backupCorrupted
+    case syncNotConfigured
 
     var errorDescription: String? {
         switch self {
         case .passwordEmpty:
             return "主密码不能为空"
+        case .passwordTooShort:
+            return "密码至少 8 位"
         case .keychainUnavailable(let status):
             return "系统钥匙串不可用 (\(status))"
         case .encryptionFailed:
             return "加密失败"
         case .backupCorrupted:
             return "备份文件损坏，或密码不正确"
+        case .syncNotConfigured:
+            return "服务器尚未启用跨平台同步，请先在一台已解锁的客户端启用"
         }
     }
 }

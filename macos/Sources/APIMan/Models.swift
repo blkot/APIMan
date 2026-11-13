@@ -22,6 +22,27 @@ struct CreateKeyRequest: Codable {
     var cipher: String
 }
 
+/// KDF parameters for the server-stored cross-platform sync envelope.
+struct VaultKDF: Codable, Equatable {
+    let algo: String
+    let iterations: Int
+    let salt: String
+}
+
+/// The vault key wrapped with the master password, stored on the server so a
+/// new client can unlock with just the password (no backup file needed).
+struct VaultMeta: Codable, Equatable {
+    let kdf: VaultKDF
+    let wrappedKey: String
+    let updatedAt: Date?
+}
+
+/// Body for PUT /api/vault. `updatedAt` is server-assigned.
+struct PutVaultMetaRequest: Codable {
+    let kdf: VaultKDF
+    let wrappedKey: String
+}
+
 /// A decrypted item the menu bar shows. `plaintext` may be nil if a stored
 /// entry can't be decrypted (e.g. it was created by a different vault key).
 struct VaultItem: Identifiable, Hashable {

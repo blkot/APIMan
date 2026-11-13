@@ -109,6 +109,30 @@ struct APIClient {
         try validate(resp)
     }
 
+    /// Returns nil when the server has no sync metadata (404).
+    func getVaultMeta() async throws -> VaultMeta? {
+        let req = try request("GET", path: "api/vault")
+        let (data, resp) = try await perform(req)
+        if let http = resp as? HTTPURLResponse, http.statusCode == 404 {
+            return nil
+        }
+        try validate(resp)
+        do {
+            return try JSONDecoder.apiman().decode(VaultMeta.self, from: data)
+        } catch {
+            throw APIError.decodingFailed(error.localizedDescription)
+        }
+    }
+
+    func putVaultMeta(_ body: PutVaultMetaRequest) async throws -> VaultMeta {
+        var req = try request("PUT", path: "api/vault")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONEncoder().encode(body)
+        let (data, resp) = try await perform(req)
+        try validate(resp)
+        return try JSONDecoder.apiman().decode(VaultMeta.self, from: data)
+    }
+
     private func validate(_ resp: URLResponse) throws {
         guard let http = resp as? HTTPURLResponse else { return }
         guard (200..<300).contains(http.statusCode) else {

@@ -16,6 +16,7 @@
 | 条目加密 | AES-256-GCM，12 字节随机 nonce，16 字节 tag |
 | 密文格式 | `base64(nonce ‖ ciphertext ‖ tag)`（CryptoKit `combined` 布局） |
 | 备份文件 | v1 JSON 格式，见[备份格式](#25-备份文件格式与-macos-互通) |
+| 跨平台密钥同步 | `GET/PUT /api/vault`，服务端只存被主密码包裹的 vault key |
 | 服务端角色 | 只存密文，不解密；明文与主密码永不离开客户端 |
 
 技术栈可自由选择（WinUI 3 / WPF / Avalonia / .NET 8）。示例代码使用 **C# + .NET 8**，因为 `Rfc2898DeriveBytes.Pbkdf2` 和 `AesGcm` 是内置的，无第三方加密依赖。
@@ -47,6 +48,8 @@ Token 是**唯一**的鉴权凭据，务必按机密保存（Windows 上建议�
 | GET | `/api/keys/{id}` | 是 | 取单条 |
 | PUT | `/api/keys/{id}` | 是 | **整体替换**（不是 PATCH），返回 200 + 完整条目 |
 | DELETE | `/api/keys/{id}` | 是 | 成功返回 204（无 body），不存在返回 404 |
+| GET | `/api/vault` | 是 | 取跨平台同步信封；未启用返回 404 |
+| PUT | `/api/vault` | 是 | 保存/更新 `{kdf:{algo,iterations,salt}, wrappedKey}` |
 
 服务端关键行为（实现时不要假设成别的语义）：
 
@@ -115,6 +118,27 @@ public sealed class SaveKeyRequest
 }
 ```
 
+public sealed class VaultKDF
+{
+    [JsonPropertyName("algo")] public string Algo { get; init; } = "";
+    [JsonPropertyName("iterations")] public int Iterations { get; init; }
+    [JsonPropertyName("salt")] public string Salt { get; init; } = "";
+}
+
+public sealed class VaultMeta
+{
+    [JsonPropertyName("kdf")] public VaultKDF Kdf { get; init; } = new();
+    [JsonPropertyName("wrappedKey")] public string WrappedKey { get; init; } = "";
+    [JsonPropertyName("updatedAt")] public DateTimeOffset UpdatedAt { get; init; }
+}
+
+public sealed class PutVaultMetaRequest
+{
+    [JsonPropertyName("kdf")] public VaultKDF Kdf { get; init; } = new();
+    [JsonPropertyName("wrappedKey")] public string WrappedKey { get; init; } = "";
+}
+```
+
 > 时间字段是 Go 的 `time.Time`，格式为 RFC3339（可能带小数秒，例如 `2026-08-18T18:55:45.531946Z`）。`DateTimeOffset` + `System.Text.Json` 默认即可解析。若自己解析，需同时接受带/不带小数秒两种形式。
 >
 > 但**写备份文件时不能带小数秒**：macOS 导入备份使用 `JSONDecoder` 的 `.iso8601` 策略，只接受 `yyyy-MM-ddTHH:mm:ssZ` / `...+08:00` 这类无小数秒格式（带小数秒会解析失败）。详见 [2.5](#25-备份文件格式与-macos-互通)。
@@ -167,6 +191,21 @@ public sealed class ApiClient
     {
         using var resp = await _http.DeleteAsync($"api/keys/{id}", ct);
         await EnsureOk(resp, ct); // 204 视为成功
+    }
+
+    public async Task<VaultMeta?> GetVaultMetaAsync(CancellationToken ct = default)
+    {
+        using var resp = await _http.GetAsync("api/vault", ct);
+        if (resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        await EnsureOk(resp, ct);
+        return await resp.Content.ReadFromJsonAsync<VaultMeta>(Json, ct);
+    }
+
+    public async Task<VaultMeta> PutVaultMetaAsync(PutVaultMetaRequest body, CancellationToken ct = default)
+    {
+        using var resp = await _http.PutAsJsonAsync("api/vault", body, Json, ct);
+        await EnsureOk(resp, ct);
+        return (await resp.Content.ReadFromJsonAsync<VaultMeta>(Json, ct))!;
     }
 
     private static async Task EnsureOk(HttpResponseMessage resp, CancellationToken ct)
@@ -561,12 +600,35 @@ public static byte[] UnwrapVaultKey(BackupDocument doc, string exportPassword)
 
 服务端条目的可读性完全取决于客户端是否持有**同一个 vault key**。因此：
 
-1. **已有 macOS 数据、想加 Windows 端**：先在 macOS「备份」页导出加密备份 → 在 Windows 端「从备份恢复」，输入导出密码 → Windows 解出 vault key 并保存到 DPAPI → 拉取服务端条目即可全部解密。
-2. **Windows 新建的 key**：用同一个 vault key 加密，macOS 直接可读，无需任何转换。
-3. **不要**在 Windows 上"重新初始化"一个全新的 vault key 去连接同一台服务器：旧条目会全部变成"无法解密"。如果发生，UI 应展示数量，并提供"从备份恢复"或"删除无法解密条目"（与 macOS 一致）。
-4. 备份文件是唯一跨设备迁移密钥的通道；请引导用户妥善保管导出密码（导出密码丢失 = vault key 无法恢复）。
+1. **已有 macOS 数据、想加 Windows 端（推荐）**：先在 macOS「备份」页启用/更新「跨平台同步」→ Windows 输入 Token + 同一主密码，`GET /api/vault` 解出 vault key 并保存到 DPAPI → 拉取服务端条目即可全部解密（详见 2.7）。
+2. **后备方式**：如果服务器未启用同步，仍然可以在 macOS 导出加密备份 → Windows「从备份恢复」，用导出密码解出 vault key。
+3. **Windows 新建的 key**：用同一个 vault key 加密，macOS 直接可读，无需任何转换；创建后应 `PUT /api/vault` 让其他平台也能用主密码解锁。
+4. **不要**在 Windows 上"重新初始化"一个全新的 vault key 去连接同一台服务器：旧条目会全部变成"无法解密"。如果发生，UI 应展示数量，并提供"从服务器同步"、"从备份恢复"或"删除无法解密条目"（与 macOS 一致）。
+5. 备份文件是灾难恢复的后备通道；日常跨设备同步优先用 `/api/vault`。请引导用户妥善保管主密码/同步密码与导出密码。
 
 ---
+
+### 2.7 服务器同步 vault key（推荐）
+
+如果用户已经在 macOS 或其他设备上创建了保险箱，Windows 客户端不需要先让用户导出备份文件。客户端可以把 vault key 用主密码包裹后存到服务端：
+
+- `GET /api/vault` 返回 `{kdf:{algo,iterations,salt}, wrappedKey, updatedAt}`；未启用时返回 404。
+- `wrappedKey` = `AES-GCM(KEK, vaultKey)` 的 combined base64，布局同样为 `nonce(12) || ciphertext || tag(16)`。
+- 新客户端解锁流程：
+  1. 用户输入 Token + 主密码。
+  2. `GET /api/vault`。
+  3. `KEK = PBKDF2-HMAC-SHA256(主密码, kdf.salt, kdf.iterations)`，**读取服务端的 iterations，不要假设 210k**。
+  4. base64 解码 `wrappedKey`，按 2.3 的布局拆出 nonce/ciphertext/tag，AES-GCM 解出 32 字节 vault key。
+  5. 用 DPAPI 保存 vault key，之后直接解锁。
+- 创建新保险箱或修改同步密码时：
+  1. 随机 16 字节 salt。
+  2. `KEK = PBKDF2(主密码, salt, 210000)`。
+  3. `wrappedKey = base64(AES-GCM(KEK, vaultKey))`。
+  4. `PUT /api/vault`。
+- 服务端不理解也不解密这些数据，只做存储。
+- 已有 macOS 数据：在 macOS「备份」页启用/更新同步密码，之后 Windows 输入同一密码即可解锁；备份文件仍是灾难恢复的后备通道。
+- 忘记原主密码：macOS 端持有 vault key，可以设置一个新的同步密码重新包裹并上传，不需要重新加密条目。
+- 建议：解锁成功后仍把 vault key 存进 DPAPI；不要把主密码或 KEK 写入磁盘/日志。
 
 ## 3. 安全最佳实践清单
 
@@ -575,6 +637,8 @@ public static byte[] UnwrapVaultKey(BackupDocument doc, string exportPassword)
 - [ ] 明文 key、主密码、导出密码、vault key、API token **绝不**写入日志、崩溃报告、遥测或明文配置文件。
 - [ ] 服务端通信优先 HTTPS；明文 HTTP 仅限受信局域网，并在 UI 中提示风险。
 - [ ] API token 与 vault key 使用 DPAPI（`CurrentUser`）保存；不要依赖文件权限作为唯一保护。
+- [ ] 启用服务器同步时只上传被主密码包裹后的 vault key；主密码、KEK、明文 key 绝不离开客户端。
+- [ ] 同步解锁时读取服务端返回的 `kdf.iterations`；wrapped key 可被离线暴力尝试，要求用户使用强主密码。
 - [ ] 校验 `baseURL` scheme；禁止默认忽略证书错误。
 - [ ] AES-GCM 每次加密使用新的 12 字节随机 nonce；解密失败按"无法解密"处理。
 - [ ] 备份密码与主密码都要求最小长度（≥ 8），二次确认。
@@ -614,6 +678,14 @@ public static byte[] UnwrapVaultKey(BackupDocument doc, string exportPassword)
 8. macOS 导出备份 → Windows 导入 → 能解密服务器上全部旧条目。
 9. Windows 导出备份 → macOS 导入 → 同上。
 10. 用错误 vault key 连接 → 列表显示"无法解密"数量，不崩溃、不误删。
+
+**跨平台同步测试**
+
+19. Windows 创建保险箱后 `PUT /api/vault` 成功；macOS/Web 输入同一主密码能解出同一个 vault key。
+20. macOS/Web 已启用同步时，Windows 用 `GET /api/vault` + 主密码解锁，能解密服务器上全部条目。
+21. 错误主密码解锁 → 明确报错，不写入 Keychain/DPAPI，不崩溃。
+22. 服务器未启用同步（404）→ 提示改用「从备份恢复」，不要把本地密钥覆盖成随机新密钥。
+23. 更新同步密码后，旧密码失败、新密码成功；已存条目密文不变。
 
 **API 测试**
 

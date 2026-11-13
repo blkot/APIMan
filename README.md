@@ -14,8 +14,9 @@
 ## 安全模型（端到端加密）
 
 - 每条 key 用 **AES-256-GCM** 加密，每次加密随机 nonce（同一明文每次密文不同）。
-- 主密钥由你的**主密码**经 **PBKDF2-HMAC-SHA256（21 万次迭代）**派生，只存在 macOS Keychain 里（`AfterFirstUnlock`，重启后自动解锁）。
-- 后端**永远接触不到明文和主密码**——它只是"哑保险箱"，只存你上传的密文。即使 NAS 硬盘/数据库被偷走，攻击者拿到的也是无法解密的密文。
+- 主密钥由你的**主密码**经 **PBKDF2-HMAC-SHA256（21 万次迭代）**派生，默认存在 macOS Keychain（`AfterFirstUnlock`，重启后自动解锁）。
+- 开启跨平台同步后，客户端会把 vault key 用主密码派生的密钥包裹后存到服务器；服务端仍无法解密，只会多一份 **wrapped key + KDF 盐**。
+- 后端**永远接触不到明文和主密码**——它只存条目密文和（可选的）包裹后的 vault key。即使 NAS 硬盘/数据库被偷走，攻击者拿到的也是无法解密的密文；但开启同步后可以对 wrapped key 做离线暴力尝试，所以主密码要足够强。
 - 明文只在你点击"复制"的瞬间进入剪贴板，可开启"20 秒后自动清空"。
 - NAS 上的 `data/apiman.db` 建议纳入备份。
 
@@ -83,12 +84,13 @@ swift run                                   # 简单跑（开发）
 ./Scripts/make-app.sh && open dist/APIMan.app
 ```
 
-首次启动：设置主密码（≥8 位）→ 在设置里填服务器地址和 API Token → 开始使用。
+首次启动：填服务器地址和 API Token。已有其他设备的数据，用「从服务器同步」输入主密码；没有则设置主密码（≥8 位）创建新保险箱。
 
 - 点菜单栏图标 → 搜索平台/名称 → 点复制按钮即可复制原始 key；👁 临时显示明文；右键可**编辑**或删除。
 - 复制后默认开启「20 秒自动还原剪贴板」：把剪贴板还原成复制 key 之前的内容，而不是简单清空（可在设置关闭）。
 - `+` 新建：常见平台下拉（OpenAI / Anthropic / DeepSeek…）+ **Custom 自定义名称**，粘贴 key，本地加密后保存。
-- 设置里可**导出备份 / 从备份恢复**：备份文件用导出密码加密（PBKDF2 + AES-GCM 包裹主密钥），换设备时用它恢复主密钥并同步条目。
+- **跨平台同步**：在「备份」页输入主密码（或新同步密码）→「启用 / 更新同步密码」，把 vault key 包裹后存到服务器。之后 Web/Windows 输入 Token + 同一密码即可解锁，无需备份文件；忘记原主密码也可以直接设一个新的同步密码。
+- 设置里仍可**导出备份 / 从备份恢复**：备份文件用导出密码加密（PBKDF2 + AES-GCM 包裹主密钥），作为迁移或灾难恢复的后备通道。
 - **平台图标**：列表和分组标题显示各平台 logo。图标是本地文件（`macos/Sources/APIMan/Icons/`，命名规则见该目录 README），没有图标文件的平台（含自定义名称）自动显示品牌色字母头像；放入 PNG 后重新 `./Scripts/make-app.sh` 即生效。
 
 ### 验证部署连通性
@@ -108,10 +110,11 @@ codesign --force --sign - /tmp/apiman-e2e        # CLI 访问 Keychain 需要签
 
 服务端内嵌了一个零依赖的浏览器客户端，无需额外部署。请通过 **HTTPS** 或 **localhost** 打开（原因见下方安全上下文说明）。
 
-- **首次使用**：填 API Token → 设置本机主密码创建保险箱。已有其他设备的 key，请用「从备份恢复」（输入备份导出密码 + 一个新的本机主密码）。
+- **首次使用**：填 API Token。已有其他设备的保险箱，输入主密码点「从服务器同步」即可（需先在 macOS 客户端启用「跨平台同步」）；没有旧数据则设置主密码创建新保险箱。
 - **之后使用**：Token + 主密码解锁。所有加解密在浏览器内用 WebCrypto 完成（PBKDF2-HMAC-SHA256 210k + AES-256-GCM），密文格式与 macOS/Windows 客户端完全互通。
-- **本机存储**：只保存「用主密码派生的密钥包裹后的 vault key」（localStorage），主密码本身不保存；Token 可选择是否记住。
+- **本机存储**：只保存「用主密码派生的密钥包裹后的 vault key」（localStorage），主密码本身不保存；Token 可选择是否记住。服务器上同样只保存被主密码包裹后的 vault key。
 - **功能**：搜索/按平台分组、掩码显示、显示/复制、新增/编辑/删除、清理无法解密条目、备份导入导出。
+- **后备通道**：备份导入/导出仍然保留，用于迁移、灾难恢复或忘记同步密码时的兜底。
 
 ### 在局域网使用（HTTPS）
 
@@ -144,6 +147,8 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
 | GET | `/api/keys/{id}` | 取单条 |
 | PUT | `/api/keys/{id}` | 整体更新（编辑 key） |
 | DELETE | `/api/keys/{id}` | 删除 |
+| GET | `/api/vault` | 取跨平台同步信封；未启用返回 404 |
+| PUT | `/api/vault` | 保存/更新 `{kdf:{algo,iterations,salt}, wrappedKey}`（salt/wrappedKey 为 base64，服务端不解密） |
 
 请求头：`Authorization: Bearer <API_TOKEN>`。
 
@@ -155,6 +160,7 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
 - [x] 编辑/更新已有 key（右键 → 编辑）
 - [x] 剪贴板自动还原（复制后还原为原内容）
 - [x] 多设备：导出/导入备份（导出密码 + 盐，端到端）
+- [x] 跨平台密钥同步（主密码包裹 vault key 存服务端，新设备免备份导入）
 - [x] Web 管理界面（浏览器内加解密，与 macOS 客户端互通）
 - [x] CI：Go/Swift 测试 + 自动构建 Docker 镜像到 GHCR
 - [ ] 应用图标 / 菜单栏 icon 美化

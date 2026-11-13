@@ -4,6 +4,7 @@ package api
 import (
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,16 @@ import (
 )
 
 const maxBodyBytes = 1 << 20 // 1 MiB is plenty for a key + metadata
+
+const (
+	vaultKDFAlgo       = "PBKDF2-HMAC-SHA256"
+	vaultMinIterations = 100_000
+	vaultMaxIterations = 5_000_000
+	vaultMinSaltBytes  = 8
+	vaultMaxSaltBytes  = 64
+	vaultMinWrapBytes  = 12 + 16 + 32 // nonce + tag + 256-bit vault key
+	vaultMaxWrapBytes  = 4096
+)
 
 // NewRouter builds the HTTP mux with a bearer-token auth middleware.
 //
@@ -32,6 +43,8 @@ func NewRouter(st *store.Store, token string) http.Handler {
 	mux.HandleFunc("GET /api/keys/{id}", withAuth(token, handleGet(st)))
 	mux.HandleFunc("PUT /api/keys/{id}", withAuth(token, handleUpdate(st)))
 	mux.HandleFunc("DELETE /api/keys/{id}", withAuth(token, handleDelete(st)))
+	mux.HandleFunc("GET /api/vault", withAuth(token, handleGetVault(st)))
+	mux.HandleFunc("PUT /api/vault", withAuth(token, handlePutVault(st)))
 
 	// Browser client (static assets, no server-side secrets).
 	mux.Handle("GET /", web.Handler())
@@ -184,6 +197,75 @@ func handleUpdate(st *store.Store) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, updated)
+	}
+}
+
+type vaultMetaRequest struct {
+	KDF struct {
+		Algo       string `json:"algo"`
+		Iterations int    `json:"iterations"`
+		Salt       string `json:"salt"`
+	} `json:"kdf"`
+	WrappedKey string `json:"wrappedKey"`
+}
+
+func handleGetVault(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		m, err := st.GetVaultMeta(r.Context())
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "vault sync is not configured")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to read vault metadata")
+			log.Printf("get vault meta: %v", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, m)
+	}
+}
+
+func handlePutVault(st *store.Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req vaultMetaRequest
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+		if req.KDF.Algo != vaultKDFAlgo {
+			writeError(w, http.StatusBadRequest, "unsupported KDF algorithm")
+			return
+		}
+		if req.KDF.Iterations < vaultMinIterations || req.KDF.Iterations > vaultMaxIterations {
+			writeError(w, http.StatusBadRequest, "invalid KDF iterations")
+			return
+		}
+		salt, err := base64.StdEncoding.DecodeString(req.KDF.Salt)
+		if err != nil || len(salt) < vaultMinSaltBytes || len(salt) > vaultMaxSaltBytes {
+			writeError(w, http.StatusBadRequest, "invalid KDF salt")
+			return
+		}
+		wrapped, err := base64.StdEncoding.DecodeString(req.WrappedKey)
+		if err != nil || len(wrapped) < vaultMinWrapBytes || len(wrapped) > vaultMaxWrapBytes {
+			writeError(w, http.StatusBadRequest, "invalid wrapped key")
+			return
+		}
+
+		m := &store.VaultMeta{
+			KDF: store.VaultKDF{
+				Algo:       req.KDF.Algo,
+				Iterations: req.KDF.Iterations,
+				Salt:       req.KDF.Salt,
+			},
+			WrappedKey: req.WrappedKey,
+		}
+		stored, err := st.PutVaultMeta(r.Context(), m)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to store vault metadata")
+			log.Printf("put vault meta: %v", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, stored)
 	}
 }
 

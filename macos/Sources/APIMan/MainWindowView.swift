@@ -141,16 +141,22 @@ struct ConnectionTab: View {
     @State private var statusMessage: String?
     @State private var statusIsError = false
 
+    @State private var syncPassword = ""
+    @State private var syncWorking = false
+    @State private var syncMessage: String?
+    @State private var syncIsError = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("连接与解锁")
                 .font(.title2.weight(.semibold))
 
+            connectionSection
+
             if vault.state == .needsSetup {
+                serverSyncSection
                 masterPasswordSection
             }
-
-            connectionSection
 
             if vault.state == .unlocked {
                 Label("已连接并解锁 ✓ 可以开始使用", systemImage: "lock.open")
@@ -168,9 +174,9 @@ struct ConnectionTab: View {
 
     private var masterPasswordSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("主密码（首次使用）")
+            Text("创建新保险箱")
                 .font(.headline)
-            Text("密码只在本机派生加密密钥，不会上传到服务器")
+            Text("密码只在本机派生加密密钥，不会上传到服务器。若 NAS 上已有数据，请先用上方「从服务器同步」，否则新密钥无法解密旧条目。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
             SecureField("主密码（至少 8 位）", text: $password)
@@ -180,6 +186,28 @@ struct ConnectionTab: View {
             Button("设置主密码") { setupMasterPassword() }
                 .buttonStyle(.borderedProminent)
                 .disabled(password.isEmpty || confirm.isEmpty)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
+    }
+
+    private var serverSyncSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("已有保险箱？从服务器同步")
+                .font(.headline)
+            Text("输入之前设置的主密码（或同步密码），从 NAS 取回 vault key 并解锁。服务器只保存被密码包裹后的密钥。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            SecureField("主密码 / 同步密码", text: $syncPassword)
+                .textFieldStyle(.roundedBorder)
+            Button(syncWorking ? "同步中…" : "从服务器解锁") { syncFromServer() }
+                .buttonStyle(.borderedProminent)
+                .disabled(syncWorking || syncPassword.isEmpty)
+            if let syncMessage {
+                Text(syncMessage)
+                    .font(.caption)
+                    .foregroundStyle(syncIsError ? Color.red : .green)
+            }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: .controlBackgroundColor)))
@@ -228,16 +256,55 @@ struct ConnectionTab: View {
         }
     }
 
-    private func connect() {
+    @discardableResult
+    private func applyConnectionFields() -> Bool {
         let trimmed = baseURL.trimmingCharacters(in: .whitespaces)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard !trimmed.isEmpty else {
             showStatus("服务器地址不能为空", isError: true)
+            return false
+        }
+        vault.serverConfig = ServerConfig(
+            baseURL: trimmed,
+            token: token.trimmingCharacters(in: .whitespaces))
+        return true
+    }
+
+    private func syncFromServer() {
+        let trimmed = baseURL.trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !trimmed.isEmpty else {
+            syncMessage = "服务器地址不能为空"
+            syncIsError = true
+            return
+        }
+        guard !token.trimmingCharacters(in: .whitespaces).isEmpty else {
+            syncMessage = "请填写 API Token"
+            syncIsError = true
             return
         }
         vault.serverConfig = ServerConfig(
             baseURL: trimmed,
             token: token.trimmingCharacters(in: .whitespaces))
+        syncWorking = true
+        syncMessage = "正在从服务器同步…"
+        syncIsError = false
+        Task { @MainActor in
+            do {
+                try await vault.unlockFromServer(password: syncPassword)
+                syncWorking = false
+                syncMessage = "已从服务器同步并解锁 ✓"
+                syncIsError = false
+            } catch {
+                syncWorking = false
+                syncMessage = error.localizedDescription
+                syncIsError = true
+            }
+        }
+    }
+
+    private func connect() {
+        guard applyConnectionFields() else { return }
         working = true
         showStatus("正在连接…", isError: false)
 
@@ -271,6 +338,12 @@ struct BackupTab: View {
     @State private var showExport = false
     @State private var showImport = false
 
+    @State private var syncPassword = ""
+    @State private var syncConfirm = ""
+    @State private var syncWorking = false
+    @State private var syncMessage: String?
+    @State private var syncIsError = false
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("备份与通用")
@@ -292,9 +365,71 @@ struct BackupTab: View {
                     vault.persistClipboardPreference()
                 }
 
+            Divider()
+
+            syncSection
+
             Spacer()
         }
         .sheet(isPresented: $showExport) { ExportView() }
         .sheet(isPresented: $showImport) { ImportView() }
+    }
+
+    private var syncSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("跨平台同步")
+                .font(.headline)
+            Text("把 vault key 用主密码包裹后保存到服务器。之后 Web / Windows 只需 Token + 同一密码即可解锁，无需导出备份文件。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("忘记原主密码也没关系：这里可以设置一个新的同步密码，它只用于包裹现有 vault key，不会改变已存的密文。")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                SecureField("主密码 / 同步密码（至少 8 位）", text: $syncPassword)
+                    .textFieldStyle(.roundedBorder)
+                SecureField("确认密码", text: $syncConfirm)
+                    .textFieldStyle(.roundedBorder)
+            }
+            Button(syncWorking ? "上传中…" : "启用 / 更新同步密码") { enableSync() }
+                .buttonStyle(.borderedProminent)
+                .disabled(syncWorking || syncPassword.isEmpty || syncConfirm.isEmpty || vault.state != .unlocked)
+            if let syncMessage {
+                Text(syncMessage)
+                    .font(.caption)
+                    .foregroundStyle(syncIsError ? Color.red : .green)
+            }
+        }
+    }
+
+    private func enableSync() {
+        guard syncPassword.count >= 8 else {
+            syncMessage = "密码至少 8 位"
+            syncIsError = true
+            return
+        }
+        guard syncPassword == syncConfirm else {
+            syncMessage = "两次输入的密码不一致"
+            syncIsError = true
+            return
+        }
+        syncWorking = true
+        syncMessage = "正在上传同步密钥…"
+        syncIsError = false
+        let password = syncPassword
+        Task { @MainActor in
+            do {
+                try await vault.enableSync(password: password)
+                syncWorking = false
+                syncPassword = ""
+                syncConfirm = ""
+                syncMessage = "已启用跨平台同步 ✓"
+                syncIsError = false
+            } catch {
+                syncWorking = false
+                syncMessage = error.localizedDescription
+                syncIsError = true
+            }
+        }
     }
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -177,5 +178,96 @@ func TestCreateWithClientID(t *testing.T) {
 	resp = doReq(t, "POST", ts.URL+"/api/keys", testToken, body)
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("duplicate id: got %d, want 500", resp.StatusCode)
+	}
+}
+
+func TestVaultMeta(t *testing.T) {
+	ts := newTestServer(t)
+	const path = "/api/vault"
+
+	// Auth is required.
+	resp := doReq(t, "GET", ts.URL+path, "", "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("get without token: got %d, want 401", resp.StatusCode)
+	}
+	resp = doReq(t, "PUT", ts.URL+path, "", "{}")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("put without token: got %d, want 401", resp.StatusCode)
+	}
+
+	// Not configured yet.
+	resp = doReq(t, "GET", ts.URL+path, testToken, "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("get unconfigured: got %d, want 404", resp.StatusCode)
+	}
+
+	salt := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 16))
+	wrapped := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x22}, 60))
+	valid := func() string {
+		return `{"kdf":{"algo":"PBKDF2-HMAC-SHA256","iterations":210000,"salt":"` + salt +
+			`"},"wrappedKey":"` + wrapped + `"}`
+	}
+
+	invalid := []string{
+		`{"kdf":{"algo":"scrypt","iterations":210000,"salt":"` + salt + `"},"wrappedKey":"` + wrapped + `"}`,
+		`{"kdf":{"algo":"PBKDF2-HMAC-SHA256","iterations":99999,"salt":"` + salt + `"},"wrappedKey":"` + wrapped + `"}`,
+		`{"kdf":{"algo":"PBKDF2-HMAC-SHA256","iterations":5000001,"salt":"` + salt + `"},"wrappedKey":"` + wrapped + `"}`,
+		`{"kdf":{"algo":"PBKDF2-HMAC-SHA256","iterations":210000,"salt":"not base64!"},"wrappedKey":"` + wrapped + `"}`,
+		`{"kdf":{"algo":"PBKDF2-HMAC-SHA256","iterations":210000,"salt":"` + salt + `"},"wrappedKey":"AAAA"}`,
+		`{"kdf":{"algo":"PBKDF2-HMAC-SHA256","iterations":210000,"salt":"` + salt + `"},"wrappedKey":"not base64!"}`,
+	}
+	for _, body := range invalid {
+		resp := doReq(t, "PUT", ts.URL+path, testToken, body)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("put invalid: got %d, want 400 (body %s)", resp.StatusCode, body)
+		}
+	}
+
+	// Create.
+	resp = doReq(t, "PUT", ts.URL+path, testToken, valid())
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("put: got %d, want 200", resp.StatusCode)
+	}
+	var stored store.VaultMeta
+	if err := json.NewDecoder(resp.Body).Decode(&stored); err != nil {
+		t.Fatalf("decode put response: %v", err)
+	}
+	if stored.KDF.Algo != "PBKDF2-HMAC-SHA256" || stored.KDF.Iterations != 210000 ||
+		stored.KDF.Salt != salt || stored.WrappedKey != wrapped {
+		t.Fatalf("unexpected stored meta: %+v", stored)
+	}
+	if stored.UpdatedAt.IsZero() {
+		t.Fatalf("updatedAt not set")
+	}
+
+	// Read back.
+	resp = doReq(t, "GET", ts.URL+path, testToken, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("get: got %d, want 200", resp.StatusCode)
+	}
+	var got store.VaultMeta
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode get response: %v", err)
+	}
+	if got.WrappedKey != wrapped || got.KDF.Salt != salt {
+		t.Fatalf("get mismatch: %+v", got)
+	}
+
+	// Overwrite (e.g. user changed the sync password).
+	salt2 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x33}, 16))
+	wrapped2 := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x44}, 60))
+	body2 := `{"kdf":{"algo":"PBKDF2-HMAC-SHA256","iterations":210000,"salt":"` + salt2 +
+		`"},"wrappedKey":"` + wrapped2 + `"}`
+	resp = doReq(t, "PUT", ts.URL+path, testToken, body2)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("put overwrite: got %d, want 200", resp.StatusCode)
+	}
+	resp = doReq(t, "GET", ts.URL+path, testToken, "")
+	var after store.VaultMeta
+	if err := json.NewDecoder(resp.Body).Decode(&after); err != nil {
+		t.Fatalf("decode after overwrite: %v", err)
+	}
+	if after.WrappedKey != wrapped2 || after.KDF.Salt != salt2 {
+		t.Fatalf("overwrite not applied: %+v", after)
 	}
 }

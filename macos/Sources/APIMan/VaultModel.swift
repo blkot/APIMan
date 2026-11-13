@@ -109,7 +109,59 @@ final class VaultModel: ObservableObject {
         _ = try crypto.createVaultKey(masterPassword: masterPassword)
         state = .unlocked
         AppLog.info("vault key created in Keychain")
-        Task { await refresh() }
+        Task {
+            // Best-effort: make this new vault available to other platforms.
+            if !serverConfig.token.isEmpty {
+                do {
+                    try await enableSync(password: masterPassword)
+                } catch {
+                    AppLog.error("initial vault sync upload failed: \(error.localizedDescription)")
+                }
+            }
+            await refresh()
+        }
+    }
+
+    // MARK: - Cross-platform sync
+
+    /// Wraps the current vault key with `password` and stores the envelope on
+    /// the server, so Web/Windows clients can unlock with the same password.
+    func enableSync(password: String) async throws {
+        guard password.count >= 8 else { throw VaultError.passwordTooShort }
+        guard let vaultKey = crypto.loadVaultKey() else {
+            throw VaultError.keychainUnavailable(0)
+        }
+        let envelope = try crypto.exportVaultKey(vaultKey, password: password)
+        let request = PutVaultMetaRequest(
+            kdf: VaultKDF(
+                algo: "PBKDF2-HMAC-SHA256",
+                iterations: envelope.iterations,
+                salt: envelope.salt.base64EncodedString()),
+            wrappedKey: envelope.wrapped.base64EncodedString())
+        _ = try await APIClient(config: serverConfig).putVaultMeta(request)
+        AppLog.info("vault sync envelope uploaded to server")
+    }
+
+    /// Fetches the server-stored envelope and unlocks the vault with
+    /// `password`, installing the recovered key in the Keychain.
+    func unlockFromServer(password: String) async throws {
+        guard password.count >= 8 else { throw VaultError.passwordTooShort }
+        let api = APIClient(config: serverConfig)
+        guard let meta = try await api.getVaultMeta() else {
+            throw VaultError.syncNotConfigured
+        }
+        guard meta.kdf.algo == "PBKDF2-HMAC-SHA256",
+              let salt = Data(base64Encoded: meta.kdf.salt),
+              let wrapped = Data(base64Encoded: meta.wrappedKey) else {
+            throw VaultError.backupCorrupted
+        }
+        let key = try crypto.unwrapExportVaultKey(
+            ExportEnvelope(salt: salt, iterations: meta.kdf.iterations, wrapped: wrapped),
+            password: password)
+        try crypto.storeImportedKey(key)
+        state = .unlocked
+        AppLog.info("vault key restored from server sync envelope")
+        await refresh()
     }
 
     // MARK: - Server

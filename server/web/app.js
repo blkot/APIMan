@@ -234,7 +234,9 @@ async function api(method, path, body) {
     if (!response.ok) {
       if (response.status === 401) throw new Error('鉴权失败，请检查 API Token');
       const detail = data && data.error ? data.error : 'HTTP ' + response.status;
-      throw new Error(detail);
+      const error = new Error(detail);
+      error.status = response.status;
+      throw error;
     }
     return data;
   } catch (error) {
@@ -318,8 +320,42 @@ async function handleCreate(event) {
     state.vaultKey = vaultKey;
     state.kek = kek;
     state.kekSalt = salt;
+    let warning = '';
+    try {
+      await putVaultMetaFromKek(vaultKey, kek, salt);
+    } catch (error) {
+      warning = '跨平台同步上传失败：' + error.message;
+    }
     setAuthStatus('', false);
     await enterApp();
+    if (warning) toast(warning, true);
+  } catch (error) {
+    setAuthStatus(error.message, true);
+  }
+}
+
+async function handleSyncFromServer(event) {
+  event.preventDefault();
+  setAuthStatus('正在从服务器同步…', false);
+  try {
+    ensureCrypto();
+    requireToken();
+    const password = $('#sync-password').value;
+    if (password.length < 8) throw new Error('密码至少 8 位');
+    const meta = await getVaultMeta();
+    if (!meta) {
+      throw new Error('服务器尚未启用跨平台同步，请先在已解锁的 macOS 客户端启用');
+    }
+    const unlocked = await unwrapVaultMeta(meta, password);
+    const localSalt = crypto.getRandomValues(new Uint8Array(SALT_SIZE));
+    const localKek = await deriveKek(password, localSalt, PBKDF2_ITERATIONS);
+    await persistVault(unlocked.vaultKey, localKek, localSalt);
+    state.vaultKey = unlocked.vaultKey;
+    state.kek = localKek;
+    state.kekSalt = localSalt;
+    setAuthStatus('', false);
+    await enterApp();
+    toast('已从服务器同步并解锁');
   } catch (error) {
     setAuthStatus(error.message, true);
   }
@@ -349,10 +385,16 @@ async function handleRestore(event) {
     state.kekSalt = salt;
     let message = '';
     try {
-      const imported = await uploadMissingEntries(backup.entries);
-      message = imported > 0 ? '已恢复并上传 ' + imported + ' 个条目' : '已恢复本机密钥';
+      await putVaultMetaFromKek(vaultKey, kek, salt);
     } catch (error) {
-      message = '本地密钥已恢复，但上传条目失败：' + error.message;
+      message = '本地密钥已恢复，但同步上传失败：' + error.message;
+    }
+    try {
+      const imported = await uploadMissingEntries(backup.entries);
+      const uploadMessage = imported > 0 ? '已恢复并上传 ' + imported + ' 个条目' : '已恢复本机密钥';
+      message = message ? message + '；' + uploadMessage : uploadMessage;
+    } catch (error) {
+      message = message ? message + '；上传条目失败：' + error.message : '本地密钥已恢复，但上传条目失败：' + error.message;
     }
     setAuthStatus('', false);
     await enterApp();
@@ -364,6 +406,7 @@ async function handleRestore(event) {
 
 async function enterApp() {
   showApp();
+  await ensureServerSync();
   await reloadEntries();
 }
 
@@ -442,6 +485,57 @@ async function unwrapBackup(backup, password) {
   const vaultKey = await decryptBytes(fromBase64(backup.wrappedVaultKey), kek);
   if (!vaultKey || vaultKey.length !== KEY_SIZE) throw new Error('备份文件损坏，或密码不正确');
   return vaultKey;
+}
+
+async function getVaultMeta() {
+  try {
+    return await api('GET', 'api/vault');
+  } catch (error) {
+    if (error.status === 404) return null;
+    throw error;
+  }
+}
+
+async function putVaultMetaFromKek(vaultKey, kek, salt) {
+  const wrapped = await encryptBytes(vaultKey, kek);
+  await api('PUT', 'api/vault', {
+    kdf: {
+      algo: 'PBKDF2-HMAC-SHA256',
+      iterations: PBKDF2_ITERATIONS,
+      salt: toBase64(salt)
+    },
+    wrappedKey: toBase64(wrapped)
+  });
+}
+
+async function unwrapVaultMeta(meta, password) {
+  if (!meta || !meta.kdf || meta.kdf.algo !== 'PBKDF2-HMAC-SHA256') {
+    throw new Error('服务器同步数据格式不正确');
+  }
+  const iterations = meta.kdf.iterations;
+  if (!Number.isInteger(iterations) || iterations < 1 || iterations > 5000000) {
+    throw new Error('服务器同步数据的 KDF 参数不正确');
+  }
+  if (!meta.kdf.salt || !meta.wrappedKey) throw new Error('服务器同步数据缺少字段');
+  const salt = fromBase64(meta.kdf.salt);
+  const kek = await deriveKek(password, salt, iterations);
+  const vaultKey = await decryptBytes(fromBase64(meta.wrappedKey), kek);
+  if (!vaultKey || vaultKey.length !== KEY_SIZE) {
+    throw new Error('密码不正确，或服务器同步数据已损坏');
+  }
+  return { vaultKey, kek, salt };
+}
+
+async function ensureServerSync() {
+  if (!state.vaultKey || !state.kek || !state.kekSalt) return;
+  try {
+    const meta = await getVaultMeta();
+    if (meta) return;
+    await putVaultMetaFromKek(state.vaultKey, state.kek, state.kekSalt);
+    toast('已启用跨平台同步');
+  } catch (error) {
+    toast('无法启用跨平台同步：' + error.message, true);
+  }
 }
 
 async function uploadMissingEntries(entries) {
@@ -844,10 +938,16 @@ async function handleImport(event) {
     const vaultKey = await unwrapBackup(backup, password);
     await persistVault(vaultKey, state.kek, state.kekSalt);
     state.vaultKey = vaultKey;
+    let syncWarning = '';
+    try {
+      await putVaultMetaFromKek(vaultKey, state.kek, state.kekSalt);
+    } catch (error) {
+      syncWarning = '；同步上传失败：' + error.message;
+    }
     const imported = await uploadMissingEntries(backup.entries);
     $('#import-dialog').close();
     await reloadEntries();
-    toast(imported > 0 ? '已导入 ' + imported + ' 个条目' : '服务器上已存在全部条目');
+    toast((imported > 0 ? '已导入 ' + imported + ' 个条目' : '服务器上已存在全部条目') + syncWarning);
   } catch (error) {
     setDialogError('import-error', error.message);
   }
@@ -867,6 +967,7 @@ function lockApp() {
   revealTimers.clear();
   $('#search').value = '';
   $('#unlock-password').value = '';
+  $('#sync-password').value = '';
   $('#key-dialog').close();
   $('#export-dialog').close();
   $('#import-dialog').close();
@@ -884,6 +985,7 @@ async function forgetVault() {
 
 function wireEvents() {
   $('#unlock-form').addEventListener('submit', handleUnlock);
+  $('#sync-form').addEventListener('submit', handleSyncFromServer);
   $('#create-form').addEventListener('submit', handleCreate);
   $('#restore-form').addEventListener('submit', handleRestore);
   $('#health-button').addEventListener('click', testConnection);

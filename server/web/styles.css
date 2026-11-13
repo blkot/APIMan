@@ -281,6 +281,11 @@ summary:focus-visible {
   color: var(--danger);
 }
 
+.section-sep {
+  border-top: 1px solid var(--border);
+  margin: 4px 0;
+}
+
 .restore {
   border-top: 1px solid var(--border);
   padding-top: 12px;
