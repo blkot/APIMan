@@ -23,6 +23,7 @@
 
 ```
 server/    Go 后端：store(SQLite) + api(鉴权/CRUD) + Dockerfile + docker-compose
+docs/      开发文档：docs/windows-client.md（Windows 客户端开发指南：API + 加密兼容）
 macos/     SwiftUI 菜单栏应用（SwiftPM，零第三方依赖）
   Scripts/make-app.sh   打包为 .app（菜单栏常驻，ad-hoc 签名）
   Scripts/e2e.swift     端到端联调工具（验证部署是否可用）
