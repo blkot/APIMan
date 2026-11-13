@@ -1,10 +1,10 @@
 # APIMan — 你的 API Key 保险箱
 
-把散落在各处的 API Key 集中管理：**后端只存密文（端到端加密）**，macOS 菜单栏常驻应用帮你按平台/名称取用、一键复制。
+把散落在各处的 API Key 集中管理：**后端只存密文（端到端加密）**，macOS 客户端或浏览器 Web 界面帮你按平台/名称取用、一键复制。
 
 ```
 ┌──────────────────────────┐            ┌──────────────────────────────┐
-│  macOS 菜单栏应用 (SwiftUI) │  HTTPS    │  Go 后端（NAS 上 Docker 运行）   │
+│  macOS 客户端 / 浏览器 Web UI│  HTTPS    │  Go 后端（NAS 上 Docker 运行）   │
 │  · 搜索/选择平台或自定义名称 │ ────────▶ │  · 只存密文 + 元数据            │
 │  · 掩码显示 + 复制按钮      │  Bearer   │  · 单用户 token 鉴权           │
 │  · 新建 key（本地加密后上传）│   token   │  · SQLite 单文件              │
@@ -23,6 +23,7 @@
 
 ```
 server/    Go 后端：store(SQLite) + api(鉴权/CRUD) + Dockerfile + docker-compose
+server/web/ Web 前端（内嵌静态资源：浏览器 WebCrypto 加解密）
 docs/      开发文档：docs/windows-client.md（Windows 客户端开发指南：API + 加密兼容）
 macos/     SwiftUI 菜单栏应用（SwiftPM，零第三方依赖）
   Scripts/make-app.sh   打包为 .app（菜单栏常驻，ad-hoc 签名）
@@ -56,6 +57,7 @@ docker compose up -d        # 拉取 CI 构建好的镜像并启动
   `docker build --platform linux/amd64 -t apiman-server .`
 - 数据库落在 `server/data/apiman.db`（compose 里映射到容器 `/data`）。
 - 把 NAS 的 `8080` 端口在路由器/防火墙开放给局域网，或给 mac 填 NAS 的局域网 IP，例如 `http://192.168.1.10:8080`。
+- **想在局域网用 Web 界面**：浏览器要求 HTTPS。运行 `./scripts/gen-cert.sh <NAS-IP> [别名...]` 生成自签证书后，用 `docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d` 启动，访问 `https://<NAS-IP>:8443/`。详见「Web 界面」。
 - **只有加密数据走网络，明文 key 永不离开你的 Mac。**
 
 ### 常见问题排查
@@ -102,6 +104,36 @@ codesign --force --sign - /tmp/apiman-e2e        # CLI 访问 Keychain 需要签
 
 它会真实完成「派生密钥 → 加密 → 上传 → 拉取 → 解密 → 错钥拒绝 → 删除」全链路。
 
+## Web 界面（浏览器客户端）
+
+服务端内嵌了一个零依赖的浏览器客户端，无需额外部署。请通过 **HTTPS** 或 **localhost** 打开（原因见下方安全上下文说明）。
+
+- **首次使用**：填 API Token → 设置本机主密码创建保险箱。已有其他设备的 key，请用「从备份恢复」（输入备份导出密码 + 一个新的本机主密码）。
+- **之后使用**：Token + 主密码解锁。所有加解密在浏览器内用 WebCrypto 完成（PBKDF2-HMAC-SHA256 210k + AES-256-GCM），密文格式与 macOS/Windows 客户端完全互通。
+- **本机存储**：只保存「用主密码派生的密钥包裹后的 vault key」（localStorage），主密码本身不保存；Token 可选择是否记住。
+- **功能**：搜索/按平台分组、掩码显示、显示/复制、新增/编辑/删除、清理无法解密条目、备份导入导出。
+
+### 在局域网使用（HTTPS）
+
+浏览器只在安全上下文（`https://` 或 `localhost`）提供 `crypto.subtle`。直接访问 `http://<NAS-IP>:8080` 时 Web UI 会提示不可用（原生 macOS 客户端不受影响，它使用系统加密，HTTP 也能工作）。
+
+最省事的方式是给服务端启用 TLS + 自签证书：
+
+```bash
+cd server
+./scripts/gen-cert.sh 192.168.1.10 nas.local     # 换成你的 NAS IP / 主机名
+docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+# 打开 https://192.168.1.10:8443/
+```
+
+- 首次打开需在设备上接受证书；也可以把 `certs/cert.pem` 安装为受信任证书（iOS/Android 需装成受信任根证书），之后无警告。
+- `docker-compose.tls.yml` 同时保留 HTTP（给 macOS/Windows 原生客户端），Web 界面走 HTTPS；宿主机端口可用 `.env` 里的 `APIMAN_HTTP_PORT` / `APIMAN_HTTPS_PORT` 改（例如 NAS 上 8080 已被占用时设为 `11111` / `8443`）。若想强制 HTTP→HTTPS，把 `HTTP_ADDR` 换成 `REDIRECT_ADDR`（原生客户端需信任证书）。
+- 本机开发也可以：`ADDR=:8443 HTTP_ADDR=:8080 TLS_CERT=certs/cert.pem TLS_KEY=certs/key.pem API_TOKEN=... go run ./cmd/server`（`HTTP_ADDR` 保留原生客户端的 HTTP 访问；可选 `REDIRECT_ADDR=:8081` 做强制跳转）。
+- 其他等价方案：Caddy / nginx / Traefik 终止 TLS（mkcert 或内部 CA）、Tailscale 提供的 HTTPS；关键是浏览器地址栏必须是 `https://`。
+- 单台电脑临时使用可 `ssh -L 8080:127.0.0.1:8080 <NAS>` 后打开 `http://localhost:8080`（localhost 是安全上下文）。
+
+> **信任提示**：Web 端需要信任服务端下发的 JS。若你的威胁模型包含"服务器本身不可信"，仍建议使用 macOS 客户端。
+
 ## API
 
 | 方法 | 路径 | 说明 |
@@ -123,6 +155,7 @@ codesign --force --sign - /tmp/apiman-e2e        # CLI 访问 Keychain 需要签
 - [x] 编辑/更新已有 key（右键 → 编辑）
 - [x] 剪贴板自动还原（复制后还原为原内容）
 - [x] 多设备：导出/导入备份（导出密码 + 盐，端到端）
+- [x] Web 管理界面（浏览器内加解密，与 macOS 客户端互通）
 - [x] CI：Go/Swift 测试 + 自动构建 Docker 镜像到 GHCR
 - [ ] 应用图标 / 菜单栏 icon 美化
 - [ ] 自动更新（Sparkle）

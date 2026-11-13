@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wangshenhao/apiman/server/internal/store"
+	"github.com/wangshenhao/apiman/server/web"
 )
 
 const maxBodyBytes = 1 << 20 // 1 MiB is plenty for a key + metadata
@@ -31,6 +32,9 @@ func NewRouter(st *store.Store, token string) http.Handler {
 	mux.HandleFunc("GET /api/keys/{id}", withAuth(token, handleGet(st)))
 	mux.HandleFunc("PUT /api/keys/{id}", withAuth(token, handleUpdate(st)))
 	mux.HandleFunc("DELETE /api/keys/{id}", withAuth(token, handleDelete(st)))
+
+	// Browser client (static assets, no server-side secrets).
+	mux.Handle("GET /", web.Handler())
 
 	return logRequests(mux)
 }

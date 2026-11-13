@@ -13,6 +13,7 @@ macos/dist/
 *.xcuserstate
 
 # Local data (SQLite db + env secrets)
+server/certs/
 data/
 .env
 .env.local

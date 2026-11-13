@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>APIMan</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233f6df4'/%3E%3Ctext x='32' y='45' font-size='38' font-family='sans-serif' font-weight='700' fill='white' text-anchor='middle'%3EA%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <section id="auth-view" class="auth">
+    <div class="auth-card">
+      <div class="brand">
+        <div class="brand-mark">A</div>
+        <div>
+          <h1>APIMan</h1>
+          <p>端到端加密的 API Key 保险箱</p>
+        </div>
+      </div>
+
+      <div id="insecure-note" class="notice danger-note" hidden>
+        <strong>当前页面不是安全上下文，浏览器加密不可用</strong>
+        <p>请通过 HTTPS 访问（可用 server/scripts/gen-cert.sh 生成自签证书，或在前端加 Caddy / nginx / Traefik），或在电脑上通过 SSH 端口转发后用 http://localhost:8080 打开。</p>
+      </div>
+
+      <label class="field">服务器 Token
+        <input id="token" type="password" autocomplete="off" placeholder="API_TOKEN">
+      </label>
+      <div class="row">
+        <label class="checkbox"><input id="remember-token" type="checkbox" checked> 在此设备记住 Token</label>
+        <button id="health-button" type="button" class="ghost">测试连接</button>
+      </div>
+
+      <div id="unlock-group" hidden>
+        <form id="unlock-form" class="stack">
+          <label class="field">主密码
+            <input id="unlock-password" type="password" autocomplete="current-password" placeholder="解锁本机保险箱">
+          </label>
+          <button type="submit" class="primary">解锁</button>
+        </form>
+        <button id="forget-vault-button" type="button" class="link">忘记本机保险箱…</button>
+      </div>
+
+      <div id="setup-group" hidden>
+        <p class="hint">首次使用：设置一个本机主密码来创建保险箱。如果已有其他设备的数据，请用下方「从备份恢复」。</p>
+        <form id="create-form" class="stack">
+          <label class="field">主密码（至少 8 位）
+            <input id="setup-password" type="password" autocomplete="new-password">
+          </label>
+          <label class="field">确认主密码
+            <input id="setup-confirm" type="password" autocomplete="new-password">
+          </label>
+          <button type="submit" class="primary">创建保险箱</button>
+        </form>
+
+        <details class="restore">
+          <summary>从备份恢复…</summary>
+          <form id="restore-form" class="stack">
+            <label class="field">备份文件
+              <input id="restore-file" type="file" accept="application/json,.json">
+            </label>
+            <label class="field">备份密码
+              <input id="restore-password" type="password" autocomplete="off">
+            </label>
+            <label class="field">本机主密码（至少 8 位）
+              <input id="restore-master" type="password" autocomplete="new-password">
+            </label>
+            <label class="field">确认本机主密码
+              <input id="restore-master-confirm" type="password" autocomplete="new-password">
+            </label>
+            <button type="submit" class="primary">恢复并进入</button>
+          </form>
+        </details>
+      </div>
+
+      <p id="auth-status" class="status" role="status"></p>
+      <p class="fineprint">主密码与明文 key 只在本机浏览器内使用，永远不会上传到服务器。</p>
+    </div>
+  </section>
+
+  <section id="app-view" hidden>
+    <header class="topbar">
+      <div class="brand small">
+        <div class="brand-mark">A</div>
+        <h1>APIMan</h1>
+      </div>
+      <div class="top-actions">
+        <input id="search" type="search" placeholder="搜索平台 / 名称…" aria-label="搜索">
+        <button id="add-button" type="button" class="primary">添加 key</button>
+        <button id="refresh-button" type="button" class="ghost">刷新</button>
+        <button id="export-button" type="button" class="ghost">导出</button>
+        <button id="import-button" type="button" class="ghost">导入</button>
+        <button id="lock-button" type="button" class="ghost">锁定</button>
+      </div>
+    </header>
+
+    <div id="warning" class="warning" hidden>
+      <div>
+        <strong><span id="warning-count">0</span> 个条目无法用当前主密码解密</strong>
+        <p>如果有备份文件，请用「导入」恢复正确的主密钥；没有备份则这些条目已不可读，只能删除后重新添加。</p>
+      </div>
+      <button id="delete-bad-button" type="button" class="danger">删除无法解密的条目</button>
+    </div>
+
+    <main id="key-list" class="key-list"></main>
+
+    <footer class="footer">
+      <span id="key-count" class="muted"></span>
+      <span class="muted">所有加密均在浏览器内完成</span>
+    </footer>
+  </section>
+
+  <dialog id="key-dialog">
+    <h2 id="key-dialog-title">添加 API Key</h2>
+    <form id="key-form" class="stack">
+      <label class="field">平台
+        <select id="key-platform"></select>
+      </label>
+      <label id="key-custom-wrap" class="field" hidden>自定义平台名称
+        <input id="key-custom-platform" type="text" placeholder="如：我的私有服务" autocomplete="off">
+      </label>
+      <label class="field">API Key
+        <div class="input-with-button">
+          <input id="key-value" type="password" autocomplete="off">
+          <button id="key-reveal" type="button" class="ghost">显示</button>
+        </div>
+      </label>
+      <label class="field">环境备注（可选）
+        <input id="key-label" type="text" placeholder="如：生产环境" autocomplete="off">
+      </label>
+      <label class="field">提示备注（可选，明文保存，勿放机密）
+        <input id="key-note" type="text" autocomplete="off">
+      </label>
+      <p id="key-error" class="status error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="ghost" data-close>取消</button>
+        <button id="key-submit" type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="export-dialog">
+    <h2>导出备份</h2>
+    <p class="hint">备份包含用导出密码加密的主密钥和全部条目。请牢记导出密码，丢失后无法恢复。</p>
+    <form id="export-form" class="stack">
+      <label class="field">导出密码（至少 8 位）
+        <input id="export-password" type="password" autocomplete="new-password">
+      </label>
+      <label class="field">确认导出密码
+        <input id="export-confirm" type="password" autocomplete="new-password">
+      </label>
+      <p id="export-error" class="status error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="ghost" data-close>取消</button>
+        <button type="submit" class="primary">下载备份</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="import-dialog">
+    <h2>从备份恢复</h2>
+    <p class="hint">导入会用备份中的主密钥替换本机密钥，并上传备份中服务器缺失的条目。已有条目不会覆盖。</p>
+    <form id="import-form" class="stack">
+      <label class="field">备份文件
+        <input id="import-file" type="file" accept="application/json,.json">
+      </label>
+      <label class="field">备份密码
+        <input id="import-password" type="password" autocomplete="off">
+      </label>
+      <p id="import-error" class="status error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="ghost" data-close>取消</button>
+        <button type="submit" class="primary">导入</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

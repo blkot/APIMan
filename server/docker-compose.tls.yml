@@ -1,0 +1,32 @@
+# LAN HTTPS overlay for the Web UI (browsers only expose WebCrypto on HTTPS).
+#
+#   ./scripts/gen-cert.sh 192.168.1.10 nas.local
+#   docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
+#   open https://192.168.1.10:8443/   (accept or trust certs/cert.pem)
+#
+# Set APIMAN_HTTP_PORT / APIMAN_HTTPS_PORT in .env if the defaults are taken
+# (e.g. APIMAN_HTTP_PORT=11111 and APIMAN_HTTPS_PORT=8443 on a NAS).
+#
+# The plain HTTP port stays available for native clients; browsers should use
+# https://<nas>:8443/. Set REDIRECT_ADDR instead of HTTP_ADDR if you want to
+# force HTTP -> HTTPS (native clients must then trust the certificate).
+services:
+  apiman:
+    ports:
+      - "${APIMAN_HTTP_PORT:-8080}:8080"
+      - "${APIMAN_HTTPS_PORT:-8443}:8443"
+    environment:
+      ADDR: ":8443"
+      # Keep plain HTTP for native clients (macOS/Windows) that don't use a
+      # browser and therefore don't need a secure context.
+      HTTP_ADDR: ":8080"
+      # Optional: force HTTP -> HTTPS redirect instead of HTTP_ADDR (use a
+      # different port if you keep both). Note native clients must then trust
+      # the self-signed certificate.
+      # REDIRECT_ADDR: ":8081"
+      TLS_CERT: /certs/cert.pem
+      TLS_KEY: /certs/key.pem
+    volumes:
+      - ./certs:/certs:ro
+    healthcheck:
+      test: ["CMD", "wget", "--no-check-certificate", "-qO-", "https://127.0.0.1:8443/api/health"]

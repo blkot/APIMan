@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,6 +26,11 @@ func main() {
 	if token == "" {
 		log.Fatal("API_TOKEN environment variable is required")
 	}
+	tlsCert, tlsKey := os.Getenv("TLS_CERT"), os.Getenv("TLS_KEY")
+	if (tlsCert == "") != (tlsKey == "") {
+		log.Fatal("TLS_CERT and TLS_KEY must be set together")
+	}
+	useTLS := tlsCert != "" && tlsKey != ""
 
 	// Log to stdout (docker logs) and to a file on the persistent volume so
 	// it survives restarts. LOG_PATH="" disables the file.
@@ -47,18 +53,57 @@ func main() {
 	}
 	defer st.Close()
 
+	handler := api.NewRouter(st, token)
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.NewRouter(st, token),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	go func() {
-		log.Printf("apiman server listening on %s (db: %s)", addr, dbPath)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		scheme := "http"
+		if useTLS {
+			scheme = "https"
+		}
+		log.Printf("apiman server listening on %s (%s, db: %s)", addr, scheme, dbPath)
+		var err error
+		if useTLS {
+			err = srv.ListenAndServeTLS(tlsCert, tlsKey)
+		} else {
+			err = srv.ListenAndServe()
+		}
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("listen: %v", err)
 		}
 	}()
+
+	// Optional extra listeners when TLS is on:
+	//   HTTP_ADDR     - keep serving the API over plain HTTP (native clients)
+	//   REDIRECT_ADDR - send plain HTTP to the HTTPS port (browsers)
+	// They must use different ports if both are set.
+	var extraServers []*http.Server
+	startExtra := func(name, listenAddr string, h http.Handler) {
+		extra := &http.Server{
+			Addr:              listenAddr,
+			Handler:           h,
+			ReadHeaderTimeout: 5 * time.Second,
+		}
+		extraServers = append(extraServers, extra)
+		go func() {
+			log.Printf("apiman %s listening on %s", name, listenAddr)
+			if err := extra.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("%s listen: %v", name, err)
+			}
+		}()
+	}
+	if useTLS {
+		if httpAddr := os.Getenv("HTTP_ADDR"); httpAddr != "" {
+			startExtra("http (native clients)", httpAddr, handler)
+		}
+		if redirectAddr := os.Getenv("REDIRECT_ADDR"); redirectAddr != "" {
+			startExtra("http->https redirect", redirectAddr, httpsRedirect(addr))
+		}
+	}
 
 	// Graceful shutdown on Ctrl-C / SIGTERM (Docker stop).
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -66,10 +111,32 @@ func main() {
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	for _, extra := range extraServers {
+		if err := extra.Shutdown(shutdownCtx); err != nil {
+			log.Printf("extra listener shutdown: %v", err)
+		}
+	}
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
 	log.Println("apiman server stopped")
+}
+
+// httpsRedirect sends every plain-HTTP request to the same host on the
+// HTTPS port. Only used when TLS is enabled and REDIRECT_ADDR is set.
+func httpsRedirect(httpsAddr string) http.Handler {
+	_, httpsPort, err := net.SplitHostPort(httpsAddr)
+	if err != nil || httpsPort == "" {
+		httpsPort = "443"
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(r.Host); err == nil {
+			host = h
+		}
+		target := "https://" + net.JoinHostPort(host, httpsPort) + r.URL.RequestURI()
+		http.Redirect(w, r, target, http.StatusPermanentRedirect)
+	})
 }
 
 func envOr(key, fallback string) string {
