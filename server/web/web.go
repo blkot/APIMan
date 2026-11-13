@@ -7,7 +7,7 @@ import (
 	"net/http"
 )
 
-//go:embed index.html app.js styles.css
+//go:embed index.html app.js styles.css icons
 var assets embed.FS
 
 const contentSecurityPolicy = "default-src 'self'; " +

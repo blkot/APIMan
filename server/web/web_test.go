@@ -45,3 +45,16 @@ func TestAssetsServed(t *testing.T) {
 		}
 	}
 }
+
+func TestProviderIconServed(t *testing.T) {
+	rec := get(t, "/icons/openai.png")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /icons/openai.png: got %d, want 200", rec.Code)
+	}
+	if rec.Body.Len() == 0 {
+		t.Fatalf("GET /icons/openai.png: empty body")
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "image/png") {
+		t.Fatalf("GET /icons/openai.png: content-type %q, want image/png", got)
+	}
+}

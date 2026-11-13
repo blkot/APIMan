@@ -38,6 +38,46 @@ const COMMON_PLATFORMS = [
   'Notion'
 ];
 
+const PLATFORM_SLUGS = {
+  'OpenAI': 'openai',
+  'Anthropic': 'anthropic',
+  'Google (Gemini)': 'google',
+  'Azure OpenAI': 'azure',
+  'AWS': 'aws',
+  'Mistral': 'mistral',
+  'Groq': 'groq',
+  'Cohere': 'cohere',
+  'Hugging Face': 'huggingface',
+  'DeepSeek': 'deepseek',
+  'Moonshot (Kimi)': 'moonshot',
+  'Zhipu (智谱)': 'zhipu',
+  'Qwen (通义)': 'qwen',
+  'SiliconFlow': 'siliconflow',
+  'Together AI': 'together',
+  'OpenRouter': 'openrouter',
+  'Replicate': 'replicate',
+  'GitHub': 'github',
+  'GitLab': 'gitlab',
+  'ElevenLabs': 'elevenlabs',
+  'Stripe': 'stripe',
+  'Cloudflare': 'cloudflare',
+  'Vercel': 'vercel',
+  'Notion': 'notion'
+};
+
+const AVAILABLE_ICONS = new Set([
+  'anthropic', 'aws', 'azure', 'bark', 'cloudflare', 'comfygallery', 'deepseek',
+  'discord', 'github', 'gitlab', 'google', 'huggingface', 'mistral', 'moonshot',
+  'notion', 'openai', 'openrouter', 'qwen', 'stripe', 'vercel'
+]);
+
+const BRAND_SLUGS = new Set([
+  'openai', 'anthropic', 'google', 'azure', 'aws', 'mistral', 'groq', 'cohere',
+  'huggingface', 'deepseek', 'moonshot', 'zhipu', 'qwen', 'siliconflow',
+  'together', 'openrouter', 'replicate', 'github', 'gitlab', 'elevenlabs',
+  'stripe', 'cloudflare', 'vercel', 'notion', 'bark', 'comfygallery', 'discord'
+]);
+
 const STORAGE = {
   vault: 'apiman.vault',
   token: 'apiman.token',
@@ -563,15 +603,21 @@ function maskKey(plaintext) {
   return plaintext.slice(0, 4) + '…' + plaintext.slice(-4);
 }
 
-const AVATAR_CLASSES = [
-  'avatar-0', 'avatar-1', 'avatar-2', 'avatar-3',
-  'avatar-4', 'avatar-5', 'avatar-6', 'avatar-7'
+const TONE_CLASSES = [
+  'tone-0', 'tone-1', 'tone-2', 'tone-3',
+  'tone-4', 'tone-5', 'tone-6', 'tone-7'
 ];
 
-function avatarClass(platform) {
+function brandClass(platform) {
+  const slug = platformSlug(platform);
+  if (BRAND_SLUGS.has(slug)) return 'brand-' + slug;
   let hash = 0;
   for (const character of platform) hash = (hash * 31 + character.codePointAt(0)) & 0xffff;
-  return AVATAR_CLASSES[hash % AVATAR_CLASSES.length];
+  return TONE_CLASSES[hash % TONE_CLASSES.length];
+}
+
+function avatarClass(platform) {
+  return brandClass(platform);
 }
 
 function platformAvatar(platform, size) {
@@ -580,6 +626,29 @@ function platformAvatar(platform, size) {
   node.textContent = (platform.trim()[0] || '?').toUpperCase();
   node.setAttribute('aria-hidden', 'true');
   return node;
+}
+
+function platformSlug(platform) {
+  const trimmed = platform.trim();
+  if (PLATFORM_SLUGS[trimmed]) return PLATFORM_SLUGS[trimmed];
+  return trimmed.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function platformLogo(platform) {
+  const slug = platformSlug(platform);
+  if (AVAILABLE_ICONS.has(slug)) {
+    const image = document.createElement('img');
+    image.className = 'provider-logo';
+    image.src = 'icons/' + slug + '.png';
+    image.alt = '';
+    image.loading = 'lazy';
+    return image;
+  }
+  return platformAvatar(platform, 32);
+}
+
+function noteClass(platform) {
+  return brandClass(platform);
 }
 
 function filteredItems() {
@@ -614,67 +683,65 @@ function textButton(label, className, onClick) {
   return button;
 }
 
-function keyRow(item) {
-  const row = document.createElement('div');
-  row.className = 'key-row';
+function noteEntry(item) {
+  const entry = document.createElement('div');
+  entry.className = 'note-entry';
 
-  row.append(platformAvatar(item.platform, 32));
-
-  const meta = document.createElement('div');
-  meta.className = 'key-meta';
-  const platform = document.createElement('div');
-  platform.className = 'key-platform';
-  platform.textContent = item.platform;
-  meta.append(platform);
-  if (item.label) {
-    const label = document.createElement('div');
-    label.className = 'key-label';
-    label.textContent = item.label;
-    meta.append(label);
-  }
+  const top = document.createElement('div');
+  top.className = 'entry-top';
+  const label = document.createElement('span');
+  label.className = 'entry-label';
+  label.textContent = item.label || '默认 key';
+  top.append(label);
   if (item.note) {
-    const note = document.createElement('div');
-    note.className = 'key-note';
+    const note = document.createElement('span');
+    note.className = 'entry-note';
     note.textContent = item.note;
-    meta.append(note);
+    top.append(note);
   }
-  row.append(meta);
+  entry.append(top);
 
   const value = document.createElement('code');
-  value.className = 'key-value';
+  value.className = 'entry-value';
   const revealed = state.revealed.has(item.id);
   value.textContent = revealed ? (item.plaintext === null ? '无法解密' : item.plaintext) : maskKey(item.plaintext);
-  row.append(value);
+  entry.append(value);
 
   const actions = document.createElement('div');
-  actions.className = 'key-actions';
+  actions.className = 'entry-actions';
   actions.append(textButton(revealed ? '隐藏' : '显示', 'ghost small', () => toggleReveal(item.id)));
   actions.append(textButton('复制', 'ghost small', () => copyKey(item)));
   actions.append(textButton('编辑', 'ghost small', () => openKeyDialog(item)));
   actions.append(textButton('删除', 'danger small', () => deleteItem(item)));
-  row.append(actions);
+  entry.append(actions);
 
-  return row;
+  return entry;
 }
 
-function groupSection(group) {
-  const section = document.createElement('section');
-  section.className = 'group';
+function providerNote(group) {
+  const note = document.createElement('section');
+  note.className = 'provider-note ' + noteClass(group.platform);
 
-  const header = document.createElement('h2');
-  header.className = 'group-title';
-  header.append(platformAvatar(group.platform, 18));
-  const title = document.createElement('span');
-  title.textContent = group.platform;
-  header.append(title);
-  section.append(header);
+  const head = document.createElement('header');
+  head.className = 'note-head';
+  head.append(platformLogo(group.platform));
 
-  const rows = document.createElement('div');
-  rows.className = 'rows';
-  for (const item of group.items) rows.append(keyRow(item));
-  section.append(rows);
+  const title = document.createElement('div');
+  title.className = 'note-title';
+  const name = document.createElement('h2');
+  name.textContent = group.platform;
+  const count = document.createElement('span');
+  count.textContent = group.items.length + ' 个 key';
+  title.append(name, count);
+  head.append(title);
+  note.append(head);
 
-  return section;
+  const entries = document.createElement('div');
+  entries.className = 'note-entries';
+  for (const item of group.items) entries.append(noteEntry(item));
+  note.append(entries);
+
+  return note;
 }
 
 function emptyState() {
@@ -702,7 +769,10 @@ function renderList() {
   if (items.length === 0) {
     list.append(emptyState());
   } else {
-    for (const group of groupedItems(items)) list.append(groupSection(group));
+    const grid = document.createElement('div');
+    grid.className = 'provider-grid';
+    for (const group of groupedItems(items)) grid.append(providerNote(group));
+    list.append(grid);
   }
 
   const count = state.items.length;
