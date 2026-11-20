@@ -1,8 +1,8 @@
 # 事故报告：容器僵尸进程耗尽宿主机 PID（2026-11-19）
 
-> 状态：**已处置**（kill 容器 PID 1），根因未修
+> 状态：**已修复**（镜像内 tini 作为 PID 1 + `pids_limit: 512`；2026-11-20 线上验证）
 > 影响范围：QNAP NAS（192.168.50.68）**整机**，不止 APIMan
-> 报告人：Hermes（基于宿主机只读取证）｜代码版本：`264009d`
+> 报告人：Hermes（基于宿主机只读取证）｜代码版本：`264009d`｜修复提交：`5fc0a9f`
 
 ---
 
@@ -217,3 +217,20 @@ cat /proc/<ppid>/cmdline
 ```
 
 > 注：BusyBox 的 `ps` 不支持 `-eLf`，`-L` 会直接报 invalid option；Linux 侧统计线程用 `ps -T` 或数 `/proc/*/task`。
+
+---
+
+## 9. 修复记录（2026-11-20）
+
+- `server/Dockerfile`：运行时镜像安装 tini，入口改为 `ENTRYPOINT ["/sbin/tini", "--", "/app/apiman"]`。
+- `server/docker-compose.yml`：增加 `pids_limit: 512`。
+- 采用**镜像内 tini 单层 init**：
+  - 同时启用 compose 的 `init: true` 与镜像 tini 时，docker-init 会成为 PID 1，内层 tini 打印 “not PID 1 / won't reap” 告警；因此移除 `init: true`，让镜像 tini 直接作为 PID 1。
+  - 这样即使通过 Container Station 或 `docker run` 启动（事故容器就是非 compose 语义），也仍然有 init 回收孤儿进程。
+- 线上验证（NAS `192.168.50.68`）：
+  - `docker exec apiman ps -o pid,ppid,stat,comm`：`1 tini`、`7 apiman`
+  - `HostConfig.PidsLimit = 512`
+  - 容器内连续触发 100 次 healthcheck：僵尸 `0 -> 0`
+  - 宿主僵尸数：`5 -> 5`（未增长）
+  - HTTP / HTTPS 健康检查均为 200，容器状态 `healthy`
+- 可选告警：`server/scripts/check-zombies.sh`；建议 cron 每 5 分钟执行，僵尸 > 200 或占比 > 20% 时返回非 0。

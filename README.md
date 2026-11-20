@@ -63,9 +63,9 @@ docker compose up -d        # 拉取 CI 构建好的镜像并启动
 
 ### 容器 PID 安全（重要）
 
-- 容器以 `init: true` + 镜像内 tini 运行，healthcheck / `docker exec` 产生的孤儿进程会被 PID 1 回收，不再堆积僵尸。
+- 镜像内以 tini 作为 PID 1（`ENTRYPOINT ["/sbin/tini", "--", "/app/apiman"]`），healthcheck / `docker exec` 产生的孤儿进程会被回收，不再堆积僵尸。即使通过 Container Station 或 `docker run` 启动也有效。
 - compose 里的 `pids_limit: 512` 限制单个容器最多 512 个 PID/线程，避免再次泄漏时拖垮整台 NAS。
-- 迁移或手写 compose 时不要删掉 `init` 和 `pids_limit`。
+- 迁移或手写 compose 时不要删掉 `pids_limit`；如果自定义 entrypoint，确保前面仍有 init/tini。
 - 可选监控：`server/scripts/check-zombies.sh`，建议 cron 每 5 分钟执行；僵尸超过 200 或占比超过 20% 时返回非 0。
 - 事故背景与取证：`docs/incidents/2026-11-19-zombie-pid-exhaustion.md`。
 

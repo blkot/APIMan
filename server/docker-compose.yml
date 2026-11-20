@@ -26,7 +26,6 @@ services:
     image: ${APIMAN_IMAGE:-ghcr.io/blkot/apiman:latest}
     # build: .
     container_name: apiman
-    init: true
     pids_limit: 512
     restart: unless-stopped
     healthcheck:
