@@ -10,6 +10,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/apiman 
 
 # Runtime stage
 FROM alpine:3.21
+RUN apk add --no-cache tini
 WORKDIR /app
 COPY --from=build /out/apiman .
 RUN mkdir -p /data
@@ -19,4 +20,4 @@ RUN mkdir -p /data
 # holds no secrets of its own, so dropping privileges buys little here.
 EXPOSE 8080
 VOLUME ["/data"]
-ENTRYPOINT ["/app/apiman"]
+ENTRYPOINT ["/sbin/tini", "--", "/app/apiman"]

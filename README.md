@@ -57,9 +57,17 @@ docker compose up -d        # 拉取 CI 构建好的镜像并启动
 - 在 Apple Silicon Mac 上替 NAS（Intel J4125 = linux/amd64）交叉构建镜像：
   `docker build --platform linux/amd64 -t apiman-server .`
 - 数据库落在 `server/data/apiman.db`（compose 里映射到容器 `/data`）。
-- 把 NAS 的 `8080` 端口在路由器/防火墙开放给局域网，或给 mac 填 NAS 的局域网 IP，例如 `http://192.168.1.10:8080`。
+- 把 NAS 的 `APIMAN_HTTP_PORT`（默认 8080）端口在路由器/防火墙开放给局域网，或给 mac 填 NAS 的局域网 IP，例如 `http://192.168.1.10:8080`。如果 8080 已被占用（本 NAS 上被 comfy-gallery 使用），在 `.env` 里设 `APIMAN_HTTP_PORT=11111`。
 - **想在局域网用 Web 界面**：浏览器要求 HTTPS。运行 `./scripts/gen-cert.sh <NAS-IP> [别名...]` 生成自签证书后，用 `docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d` 启动，访问 `https://<NAS-IP>:8443/`。详见「Web 界面」。
 - **只有加密数据走网络，明文 key 永不离开你的 Mac。**
+
+### 容器 PID 安全（重要）
+
+- 容器以 `init: true` + 镜像内 tini 运行，healthcheck / `docker exec` 产生的孤儿进程会被 PID 1 回收，不再堆积僵尸。
+- compose 里的 `pids_limit: 512` 限制单个容器最多 512 个 PID/线程，避免再次泄漏时拖垮整台 NAS。
+- 迁移或手写 compose 时不要删掉 `init` 和 `pids_limit`。
+- 可选监控：`server/scripts/check-zombies.sh`，建议 cron 每 5 分钟执行；僵尸超过 200 或占比超过 20% 时返回非 0。
+- 事故背景与取证：`docs/incidents/2026-11-19-zombie-pid-exhaustion.md`。
 
 ### 常见问题排查
 
