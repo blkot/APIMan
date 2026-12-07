@@ -100,6 +100,10 @@ select:focus {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
+select option:disabled {
+  color: var(--muted);
+}
+
 button {
   border: 1px solid transparent;
   border-radius: 8px;
@@ -363,15 +367,23 @@ summary:focus-visible {
   margin-top: 4px;
 }
 
+/*
+ * 平台卡片使用纵向瀑布流：列宽固定、卡片高度随 key 数量自然增长，
+ * 不强行把同一行卡片拉到等高，避免 key 少的平台出现大片空白。
+ * 桌面 3 列、平板 2 列、手机 1 列；卡片不可跨列拆分。
+ */
 .provider-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px 18px;
-  align-items: start;
+  column-count: 3;
+  column-gap: 18px;
+  column-fill: balance;
 }
 
 .provider-note {
   position: relative;
+  display: block;
+  width: 100%;
+  margin: 0 0 24px;
+  break-inside: avoid;
   background: var(--note-bg);
   background: color-mix(in srgb, var(--brand, var(--accent)) 5%, var(--note-bg));
   border: 1px solid var(--note-border);
@@ -427,7 +439,12 @@ summary:focus-visible {
 }
 
 .note-title {
+  flex: 1;
   min-width: 0;
+}
+
+.note-add {
+  flex: none;
 }
 
 .note-title h2 {
@@ -661,7 +678,7 @@ dialog h2 {
 
 @media (max-width: 1060px) {
   .provider-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-count: 2;
   }
 }
 
@@ -671,7 +688,7 @@ dialog h2 {
   }
 
   .provider-grid {
-    grid-template-columns: 1fr;
+    column-count: 1;
   }
 
   .provider-note {

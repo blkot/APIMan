@@ -78,6 +78,9 @@ const BRAND_SLUGS = new Set([
   'stripe', 'cloudflare', 'vercel', 'notion', 'bark', 'comfygallery', 'discord'
 ]);
 
+const RECENT_PLATFORMS_KEY = 'apiman.recentPlatforms';
+const MAX_RECENT_PLATFORMS = 3;
+
 const STORAGE = {
   vault: 'apiman.vault',
   token: 'apiman.token',
@@ -674,6 +677,32 @@ function groupedItems(items) {
     }));
 }
 
+function loadRecentPlatforms() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RECENT_PLATFORMS_KEY) || '[]');
+    if (!Array.isArray(parsed)) return [];
+    return Array.from(new Set(parsed
+      .filter((platform) => typeof platform === 'string')
+      .map((platform) => platform.trim())
+      .filter(Boolean)))
+      .slice(0, MAX_RECENT_PLATFORMS);
+  } catch {
+    return [];
+  }
+}
+
+function rememberPlatform(platform) {
+  const name = platform.trim();
+  if (!name) return;
+  const recent = [name, ...loadRecentPlatforms().filter((item) => item !== name)]
+    .slice(0, MAX_RECENT_PLATFORMS);
+  try {
+    localStorage.setItem(RECENT_PLATFORMS_KEY, JSON.stringify(recent));
+  } catch {
+    // 最近使用记录只是便利功能，存储不可用时不影响添加 key。
+  }
+}
+
 function textButton(label, className, onClick) {
   const button = document.createElement('button');
   button.type = 'button';
@@ -734,6 +763,10 @@ function providerNote(group) {
   count.textContent = group.items.length + ' 个 key';
   title.append(name, count);
   head.append(title);
+
+  const add = textButton('+ 添加', 'ghost small note-add', () => openKeyDialog(null, group.platform));
+  add.setAttribute('aria-label', '为 ' + group.platform + ' 添加 API Key');
+  head.append(add);
   note.append(head);
 
   const entries = document.createElement('div');
@@ -848,30 +881,57 @@ async function deleteUndecryptable() {
   toast('已删除 ' + deleted + ' 个条目');
 }
 
-function openKeyDialog(item) {
+function openKeyDialog(item, presetPlatform) {
   state.editingId = item ? item.id : null;
   $('#key-dialog-title').textContent = item ? '编辑 Key' : '添加 API Key';
 
-  const platforms = COMMON_PLATFORMS.slice();
-  for (const entry of state.entries) {
-    if (!platforms.includes(entry.platform)) platforms.push(entry.platform);
-  }
+  const recent = item ? [] : loadRecentPlatforms();
+  const preset = !item && typeof presetPlatform === 'string' ? presetPlatform.trim() : '';
+  const platforms = Array.from(new Set([
+    ...COMMON_PLATFORMS,
+    ...state.entries.map((entry) => entry.platform),
+    ...recent,
+    ...(preset ? [preset] : [])
+  ])).sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
 
   const select = $('#key-platform');
   select.replaceChildren();
+  if (recent.length > 0) {
+    const recentGroup = document.createElement('optgroup');
+    recentGroup.label = '最近使用';
+    for (const platform of recent) {
+      const option = document.createElement('option');
+      option.value = platform;
+      option.textContent = platform;
+      recentGroup.append(option);
+    }
+    select.append(recentGroup);
+
+    const divider = document.createElement('option');
+    divider.disabled = true;
+    divider.value = '';
+    divider.textContent = '────────────────';
+    select.append(divider);
+  }
+
+  const allGroup = document.createElement('optgroup');
+  allGroup.label = '全部平台（按首字母排序）';
   for (const platform of platforms) {
     const option = document.createElement('option');
     option.value = platform;
     option.textContent = platform;
-    select.append(option);
+    allGroup.append(option);
   }
+  select.append(allGroup);
+
   const customOption = document.createElement('option');
   customOption.value = CUSTOM;
   customOption.textContent = '自定义名称…';
   select.append(customOption);
 
-  const known = item ? platforms.includes(item.platform) : true;
-  select.value = item ? (known ? item.platform : CUSTOM) : 'OpenAI';
+  const selected = item ? item.platform : (preset || recent[0] || 'OpenAI');
+  const known = platforms.includes(selected);
+  select.value = item ? (known ? item.platform : CUSTOM) : selected;
   $('#key-custom-platform').value = item && !known ? item.platform : '';
   $('#key-custom-wrap').hidden = select.value !== CUSTOM;
   $('#key-value').value = item && item.plaintext !== null ? item.plaintext : '';
@@ -921,6 +981,7 @@ async function saveKey(event) {
     } else {
       await api('POST', 'api/keys', payload);
     }
+    if (!editingId) rememberPlatform(platform);
     $('#key-dialog').close();
     await reloadEntries();
     toast(editingId ? '已保存' : '已添加');
