@@ -150,7 +150,9 @@ struct KeyRow: View {
     let item: VaultItem
     var onEdit: (VaultItem) -> Void = { _ in }
     @EnvironmentObject var vault: VaultModel
-    @State private var reveal = false
+    @State private var revealedValue: String?
+    @State private var decryptFailed = false
+    @State private var loading = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -166,40 +168,66 @@ struct KeyRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text(reveal ? (item.plaintext ?? "解密失败") : VaultModel.masked(item.plaintext))
+            Text(revealedValue ?? (decryptFailed ? "解密失败" : VaultModel.masked(nil)))
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
 
             Button {
-                reveal.toggle()
+                Task { await toggleReveal() }
             } label: {
-                Image(systemName: reveal ? "eye.slash" : "eye")
+                Image(systemName: revealedValue == nil ? "eye" : "eye.slash")
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .help(reveal ? "隐藏明文" : "显示明文")
+            .disabled(loading)
+            .help(revealedValue == nil ? "显示明文（需要 Touch ID / 密码）" : "隐藏明文")
 
             Button {
-                vault.copy(item)
+                Task { await vault.copy(item) }
             } label: {
                 Image(systemName: vault.copiedID == item.id ? "checkmark.circle.fill" : "doc.on.doc")
                     .foregroundStyle(vault.copiedID == item.id ? .green : .secondary)
             }
             .buttonStyle(.borderless)
-            .help("复制")
+            .help("复制（需要 Touch ID / 密码）")
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
         .contextMenu {
-            Button("复制") { vault.copy(item) }
-            Button("编辑…") { onEdit(item) }
+            Button("复制") { Task { await vault.copy(item) } }
+            Button("编辑…") { Task { await openEditor() } }
             Divider()
             Button("删除", role: .destructive) {
                 Task { await vault.delete(item) }
             }
+        }
+    }
+
+    private func toggleReveal() async {
+        if revealedValue != nil {
+            revealedValue = nil
+            return
+        }
+        loading = true
+        defer { loading = false }
+        do {
+            revealedValue = try await vault.decrypt(item)
+            decryptFailed = false
+        } catch {
+            decryptFailed = true
+        }
+    }
+
+    private func openEditor() async {
+        loading = true
+        defer { loading = false }
+        do {
+            onEdit(try await vault.loadedItem(item))
+        } catch {
+            decryptFailed = true
         }
     }
 }

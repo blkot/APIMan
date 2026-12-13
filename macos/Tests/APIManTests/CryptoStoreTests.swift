@@ -60,7 +60,9 @@ final class CryptoStoreTests: XCTestCase {
     }
 
     func testVaultKeyKeychainRoundtrip() throws {
-        let store = CryptoStore()
+        // Tests run without a GUI session, so use the legacy non-interactive
+        // Keychain mode. Production uses user-presence-protected storage.
+        let store = CryptoStore(protectWithUserPresence: false)
         let created: SymmetricKey
         do {
             created = try store.createVaultKey(masterPassword: "correct-horse-battery-staple")

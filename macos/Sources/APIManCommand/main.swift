@@ -1,0 +1,189 @@
+import APIManCore
+import Foundation
+
+private let usage = """
+apiman — 通过本地 APIMan Broker 访问 API Key
+
+用法:
+  apiman metadata [--platform <平台>] [--label <标签>]
+  apiman get --id <id> [--ttl <秒>]
+  apiman get --platform <平台> [--label <标签>] [--ttl <秒>]
+  apiman exec --id <id> --env <变量名> -- <命令> [参数...]
+  apiman exec --platform <平台> [--label <标签>] --env <变量名> -- <命令> [参数...]
+  apiman create --platform <平台> [--label <标签>] [--note <备注>] --value <key>
+  apiman update --id <id> [--platform <平台>] [--label <标签>] [--note <备注>] --value <key>
+  apiman delete --id <id>
+  apiman clients
+  apiman revoke-client --id <客户端 id>
+  apiman audit [--limit <条数>]
+  apiman ping
+
+说明:
+  - 首次连接时 APIMan 会请求你授权该客户端。
+  - 读取、创建、修改和删除 key 需要 Touch ID 或 macOS 密码。
+  - lease 默认 60 秒，过期后需重新申请。
+  - Broker 未运行时请先启动 APIMan.app。
+"""
+
+private func fail(_ message: String, code: Int32 = 1) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(code)
+}
+
+private func argumentValue(_ name: String, in args: [String]) -> String? {
+    guard let index = args.firstIndex(of: name), index + 1 < args.count else { return nil }
+    return args[index + 1]
+}
+
+private func hasFlag(_ name: String, in args: [String]) -> Bool {
+    args.contains(name)
+}
+
+private func parseTTL(_ args: [String]) -> Int? {
+    guard let raw = argumentValue("--ttl", in: args), let value = Int(raw) else { return nil }
+    return min(max(value, 1), 300)
+}
+
+private func send(_ request: BrokerRequest) -> BrokerResponse {
+    do {
+        return try BrokerClient().send(request)
+    } catch {
+        fail(error.localizedDescription)
+    }
+}
+
+private func printJSON<T: Encodable>(_ value: T) {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+    guard let data = try? encoder.encode(value),
+          let text = String(data: data, encoding: .utf8) else { return }
+    print(text)
+}
+
+private func selectSecret(_ args: [String]) -> BrokerRequest {
+    if let id = argumentValue("--id", in: args) {
+        return BrokerRequest(action: .leaseSecret, secretId: id, ttlSeconds: parseTTL(args))
+    }
+    guard let platform = argumentValue("--platform", in: args) else {
+        fail("必须提供 --id 或 --platform")
+    }
+    return BrokerRequest(action: .leaseSecret, platform: platform,
+                         label: argumentValue("--label", in: args),
+                         ttlSeconds: parseTTL(args))
+}
+
+private func runExec(_ args: [String]) {
+    guard let separator = args.firstIndex(of: "--"), separator + 1 < args.count else {
+        fail("exec 需要在 -- 后提供命令")
+    }
+    let command = Array(args[(separator + 1)...])
+    guard let envName = argumentValue("--env", in: args), !envName.isEmpty else {
+        fail("exec 需要 --env <变量名>")
+    }
+    var request = selectSecret(args)
+    request = BrokerRequest(action: .leaseSecret,
+                            secretId: request.secretId,
+                            platform: request.platform,
+                            label: request.label,
+                            purpose: "为子进程 \(command[0]) 注入 \(envName)",
+                            ttlSeconds: request.ttlSeconds)
+    let response = send(request)
+    guard let lease = response.lease else { fail("Broker 未返回 lease") }
+
+    var environment = ProcessInfo.processInfo.environment
+    environment[envName] = lease.value
+    let process = Process()
+    // /usr/bin/env preserves normal PATH lookup for tools like python3/npm.
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.arguments = command
+    process.environment = environment
+    do {
+        try process.run()
+        process.waitUntilExit()
+        exit(process.terminationStatus)
+    } catch {
+        fail("无法启动命令: \(error.localizedDescription)")
+    }
+}
+
+let args = Array(CommandLine.arguments.dropFirst())
+guard let command = args.first else {
+    print(usage)
+    exit(0)
+}
+
+switch command {
+case "help", "--help", "-h":
+    print(usage)
+
+case "ping":
+    let response = send(BrokerRequest(action: .ping))
+    print("APIMan Broker 可用，协议版本 \(response.protocolVersion)")
+
+case "metadata":
+    let response = send(BrokerRequest(
+        action: .listMetadata,
+        platform: argumentValue("--platform", in: args),
+        label: argumentValue("--label", in: args)))
+    printJSON(response.items ?? [])
+
+case "get":
+    let response = send(selectSecret(args))
+    guard let lease = response.lease else { fail("Broker 未返回 lease") }
+    print(lease.value)
+
+case "exec":
+    runExec(args)
+
+case "create":
+    guard let platform = argumentValue("--platform", in: args),
+          let value = argumentValue("--value", in: args) else {
+        fail("create 需要 --platform 和 --value")
+    }
+    let response = send(BrokerRequest(
+        action: .createSecret,
+        platform: platform,
+        label: argumentValue("--label", in: args),
+        value: value,
+        note: argumentValue("--note", in: args)))
+    guard let item = response.items?.first else { fail("Broker 未返回新建条目") }
+    printJSON(item)
+
+case "update":
+    guard let id = argumentValue("--id", in: args),
+          let value = argumentValue("--value", in: args) else {
+        fail("update 需要 --id 和 --value")
+    }
+    let response = send(BrokerRequest(
+        action: .updateSecret,
+        secretId: id,
+        platform: argumentValue("--platform", in: args),
+        label: argumentValue("--label", in: args),
+        value: value,
+        note: argumentValue("--note", in: args)))
+    guard let item = response.items?.first else { fail("Broker 未返回更新条目") }
+    printJSON(item)
+
+case "delete":
+    guard let id = argumentValue("--id", in: args) else { fail("delete 需要 --id") }
+    _ = send(BrokerRequest(action: .deleteSecret, secretId: id))
+    print("已删除")
+
+case "clients":
+    let response = send(BrokerRequest(action: .listClients))
+    printJSON(response.clients ?? [])
+
+case "revoke-client":
+    guard let id = argumentValue("--id", in: args) else { fail("revoke-client 需要 --id") }
+    _ = send(BrokerRequest(action: .revokeClient, clientId: id))
+    print("已撤销")
+
+case "audit":
+    let response = send(BrokerRequest(action: .listAudit))
+    let events = response.audit ?? []
+    let limit = argumentValue("--limit", in: args).flatMap(Int.init) ?? events.count
+    printJSON(Array(events.prefix(max(0, limit))))
+
+default:
+    fail("未知命令: \(command)\n\n\(usage)")
+}

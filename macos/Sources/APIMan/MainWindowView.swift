@@ -12,6 +12,8 @@ struct MainWindowView: View {
                 .tabItem { Label("连接", systemImage: "network") }
             BackupTab()
                 .tabItem { Label("备份", systemImage: "externaldrive") }
+            AccessControlTab()
+                .tabItem { Label("访问控制", systemImage: "person.badge.key") }
         }
         .padding(16)
         .frame(minWidth: 620, minHeight: 440)

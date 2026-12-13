@@ -2,8 +2,8 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -29,48 +29,61 @@ const (
 	vaultMaxWrapBytes  = 4096
 )
 
-// NewRouter builds the HTTP mux with a bearer-token auth middleware.
+// NewRouter builds the HTTP mux with hybrid authentication:
+//   - the legacy API_TOKEN remains an all-powerful administrator token;
+//   - per-client tokens stored as hashes in SQLite carry explicit scopes.
 //
 // The server is a dumb vault: it stores whatever ciphertext the client sends
 // and never decrypts it. It does not know the master password, so leaked DB
 // files are worthless without the client's key material.
 func NewRouter(st *store.Store, token string) http.Handler {
 	mux := http.NewServeMux()
+	auth := newAuthenticator(st, token)
 
 	mux.HandleFunc("GET /api/health", handleHealth)
-	mux.HandleFunc("POST /api/keys", withAuth(token, handleCreate(st)))
-	mux.HandleFunc("GET /api/keys", withAuth(token, handleList(st)))
-	mux.HandleFunc("GET /api/keys/{id}", withAuth(token, handleGet(st)))
-	mux.HandleFunc("PUT /api/keys/{id}", withAuth(token, handleUpdate(st)))
-	mux.HandleFunc("DELETE /api/keys/{id}", withAuth(token, handleDelete(st)))
-	mux.HandleFunc("GET /api/vault", withAuth(token, handleGetVault(st)))
-	mux.HandleFunc("PUT /api/vault", withAuth(token, handlePutVault(st)))
+	mux.HandleFunc("POST /api/keys", auth.require(ScopeKeysWrite, handleCreate(st)))
+	mux.HandleFunc("GET /api/keys", auth.require(ScopeKeysRead, handleList(st)))
+	mux.HandleFunc("GET /api/keys/{id}", auth.require(ScopeKeysRead, handleGet(st)))
+	mux.HandleFunc("PUT /api/keys/{id}", auth.require(ScopeKeysWrite, handleUpdate(st)))
+	mux.HandleFunc("DELETE /api/keys/{id}", auth.require(ScopeKeysDelete, handleDelete(st)))
+	mux.HandleFunc("GET /api/vault", auth.require(ScopeVaultRead, handleGetVault(st)))
+	mux.HandleFunc("PUT /api/vault", auth.require(ScopeVaultWrite, handlePutVault(st)))
+	mux.HandleFunc("POST /api/clients", auth.require(ScopeClients, handleCreateClient(st)))
+	mux.HandleFunc("GET /api/clients", auth.require(ScopeClients, handleListClients(st)))
+	mux.HandleFunc("DELETE /api/clients/{id}", auth.require(ScopeClients, handleRevokeClient(st)))
+	mux.HandleFunc("GET /api/audit", auth.require(ScopeClients, handleListAudit(st)))
 
 	// Browser client (static assets, no server-side secrets).
 	mux.Handle("GET /", web.Handler())
 
-	return logRequests(mux)
+	return observeRequests(st, mux)
 }
 
-func withAuth(token string, next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
-			writeError(w, http.StatusUnauthorized, "unauthorized")
-			return
-		}
-		next(w, r)
-	}
-}
-
-func logRequests(next http.Handler) http.Handler {
+func observeRequests(st *store.Store, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		meta := &requestMeta{}
+		ctx := context.WithValue(r.Context(), requestMetaKey{}, meta)
 		start := time.Now()
-		next.ServeHTTP(rec, r)
+		next.ServeHTTP(rec, r.WithContext(ctx))
+		elapsed := time.Since(start).Round(time.Millisecond)
 		log.Printf("%s %s %s -> %d (%s)",
-			r.RemoteAddr, r.Method, r.URL.Path, rec.status,
-			time.Since(start).Round(time.Millisecond))
+			r.RemoteAddr, r.Method, r.URL.Path, rec.status, elapsed)
+
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" {
+			principalName := meta.PrincipalName
+			if principalName == "" {
+				principalName = "anonymous"
+			}
+			_ = st.AddAuditLog(context.Background(), &store.AuditLog{
+				Principal: principalName,
+				Action:    r.Method + " " + r.URL.Path,
+				Method:    r.Method,
+				Path:      r.URL.Path,
+				Status:    rec.status,
+				Remote:    r.RemoteAddr,
+			})
+		}
 	})
 }
 

@@ -1,9 +1,13 @@
 # 研究报告：第三方应用通过 Touch ID / macOS 密码访问 APIMan Key
 
-> 状态：**研究完成，尚未实施**  
-> 日期：2026-12-07  
-> 代码基线：`06bf732`（`feat(web): improve provider picker and card layout`）  
+> 状态：**核心方案已实施（本地 Broker / CLI / 用户在场验证 / Keychain ACL / 服务端 scoped token / 审计）**
+>
+> 日期：2026-12-07（研究）｜2026-12-13（实施）
+>
+> 代码基线：`06bf732`（研究）｜`feat/touch-id-key-broker`（实施）
 > 结论：**可行。推荐采用“本地 Key Broker + 调用方身份校验 + Touch ID / macOS 密码 + Keychain 用户在场保护”的架构。**
+>
+> 实施细节见 [key-broker.md](key-broker.md)。
 
 ---
 

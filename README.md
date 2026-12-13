@@ -27,7 +27,8 @@ server/    Go 后端：store(SQLite) + api(鉴权/CRUD) + Dockerfile + docker-co
 server/web/ Web 前端（内嵌静态资源 + 供应商 logo：浏览器 WebCrypto 加解密）
 docs/      开发文档：docs/windows-client.md（Windows 客户端开发指南：API + 加密兼容）
 macos/     SwiftUI 菜单栏应用（SwiftPM，零第三方依赖）
-  Scripts/make-app.sh   打包为 .app（菜单栏常驻，ad-hoc 签名）
+  Scripts/make-app.sh   打包 .app + apiman CLI（支持 Developer ID 签名）
+  Scripts/install-launchagent.sh  登录时启动 APIMan/Broker
   Scripts/e2e.swift     端到端联调工具（验证部署是否可用）
 ```
 
@@ -100,6 +101,7 @@ swift run                                   # 简单跑（开发）
 - **跨平台同步**：在「备份」页输入主密码（或新同步密码）→「启用 / 更新同步密码」，把 vault key 包裹后存到服务器。之后 Web/Windows 输入 Token + 同一密码即可解锁，无需备份文件；忘记原主密码也可以直接设一个新的同步密码。
 - 设置里仍可**导出备份 / 从备份恢复**：备份文件用导出密码加密（PBKDF2 + AES-GCM 包裹主密钥），作为迁移或灾难恢复的后备通道。
 - **平台图标**：列表和分组标题显示各平台 logo。图标是本地文件（`macos/Sources/APIMan/Icons/`，命名规则见该目录 README），没有图标文件的平台（含自定义名称）自动显示品牌色字母头像；放入 PNG 后重新 `./Scripts/make-app.sh` 即生效。
+- **第三方应用访问**：内置本地 Key Broker，通过 Unix domain socket 向本机应用提供元数据、单条 key 读取和管理接口。首次连接需用户确认，读取/写入/删除需 Touch ID 或 macOS 密码；支持 `apiman` CLI、访问控制 UI 和审计日志。详见 [docs/key-broker.md](docs/key-broker.md)。
 
 ### 验证部署连通性
 
@@ -158,6 +160,12 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
 | DELETE | `/api/keys/{id}` | 删除 |
 | GET | `/api/vault` | 取跨平台同步信封；未启用返回 404 |
 | PUT | `/api/vault` | 保存/更新 `{kdf:{algo,iterations,salt}, wrappedKey}`（salt/wrappedKey 为 base64，服务端不解密） |
+| POST | `/api/clients` | 管理员创建带 scope 的客户端 token；明文 token 只返回一次 |
+| GET | `/api/clients` | 管理员列出客户端 token 元数据 |
+| DELETE | `/api/clients/{id}` | 管理员撤销客户端 token |
+| GET | `/api/audit` | 管理员读取服务端审计日志 |
+
+原有 `API_TOKEN` 仍作为全权限管理员 token；客户端 token 支持 `keys.read`、`keys.write`、`keys.delete`、`vault.read`、`vault.write`、`clients.admin` scopes。服务端只保存 token 的 SHA-256 hash，并记录不含请求体的审计日志。
 
 请求头：`Authorization: Bearer <API_TOKEN>`。
 

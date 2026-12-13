@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+@preconcurrency import LocalAuthentication
 import Security
 
 enum VaultError: Error, LocalizedError {
@@ -46,13 +47,94 @@ struct ExportEnvelope {
 final class CryptoStore {
     private let service = "com.wangshenhao.APIMan"
     private let account = "vault-key"
+    private let protectedService = "com.wangshenhao.APIMan.broker"
+    private let protectedAccount = "vault-key-user-presence"
+    private let protectWithUserPresence: Bool
 
     /// PBKDF2 iteration count (OWASP 2023 recommendation for SHA-256).
     private let iterations = 210_000
     private let saltDefaultsKey = "vault.salt"
 
-    /// The vault key stored in the Keychain, if one exists.
-    func loadVaultKey() -> SymmetricKey? {
+    init(protectWithUserPresence: Bool = true) {
+        self.protectWithUserPresence = protectWithUserPresence
+    }
+
+    /// Non-interactive existence check used at app startup. Reading the data
+    /// of a user-presence-protected item would prompt, so only attributes are
+    /// queried here.
+    func hasVaultKey() -> Bool {
+        if protectedItemExists() || legacyItemExists() { return true }
+        return false
+    }
+
+    /// Reads the vault key. When user-presence protection is enabled, the
+    /// Keychain itself enforces Touch ID / macOS password before returning
+    /// the key bytes. Callers should pass an already-authenticated LAContext
+    /// when they have just shown an authentication prompt for this request.
+    func loadVaultKey(reason: String = "解锁 APIMan 保险箱",
+                      context: LAContext? = nil) -> SymmetricKey? {
+        if let data = readProtectedKey(reason: reason, context: context) {
+            return SymmetricKey(data: data)
+        }
+        if protectWithUserPresence, let legacy = readLegacyKey() {
+            // One-time migration for personas created before user-presence
+            // protection existed. The protected item is written first; the
+            // legacy item is removed only after that succeeds.
+            if (try? store(key: legacy)) != nil {
+                deleteLegacyItem()
+            }
+            return SymmetricKey(data: legacy)
+        }
+        return readLegacyKey().map(SymmetricKey.init(data:))
+    }
+
+    private func protectedItemExists() -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: protectedService,
+            kSecAttrAccount as String: protectedAccount,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+            kSecUseAuthenticationUI as String: kSecUseAuthenticationUISkip,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return status == errSecSuccess || status == errSecInteractionNotAllowed
+    }
+
+    private func legacyItemExists() -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return status == errSecSuccess || status == errSecInteractionNotAllowed
+    }
+
+    private func readProtectedKey(reason: String, context: LAContext?) -> Data? {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: protectedService,
+            kSecAttrAccount as String: protectedAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        let authContext = context ?? LAContext()
+        authContext.localizedReason = reason
+        query[kSecUseAuthenticationContext as String] = authContext
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data, data.count == 32 else {
+            return nil
+        }
+        return data
+    }
+
+    private func readLegacyKey() -> Data? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -65,7 +147,7 @@ final class CryptoStore {
               let data = result as? Data, data.count == 32 else {
             return nil
         }
-        return SymmetricKey(data: data)
+        return data
     }
 
     /// First-run setup: derive a vault key from the master password and persist
@@ -103,19 +185,64 @@ final class CryptoStore {
     // MARK: - Keychain
 
     private func store(key: Data) throws {
-        let query: [String: Any] = [
+        let protectedQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: protectedService,
+            kSecAttrAccount as String: protectedAccount,
+        ]
+        SecItemDelete(protectedQuery as CFDictionary)
+
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: protectedService,
+            kSecAttrAccount as String: protectedAccount,
+            kSecValueData as String: key,
+        ]
+        if protectWithUserPresence {
+            var error: Unmanaged<CFError>?
+            guard let access = SecAccessControlCreateWithFlags(
+                nil,
+                kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                .userPresence,
+                &error) else {
+                throw VaultError.keychainUnavailable(errSecAuthFailed)
+            }
+            query[kSecAttrAccessControl as String] = access
+        } else {
+            query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        }
+        let status = SecItemAdd(query as CFDictionary, nil)
+        if status == errSecSuccess {
+            deleteLegacyItem()
+            return
+        }
+
+        // If a protected item cannot be created (for example in a CI runner
+        // without a GUI keychain), fall back only when protection is disabled.
+        guard !protectWithUserPresence else {
+            throw VaultError.keychainUnavailable(status)
+        }
+        let fallback: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecValueData as String: key,
-            // Survives reboot, read only after first unlock (not at boot).
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
         ]
-        SecItemDelete(query as CFDictionary) // replace any stale item
-        let status = SecItemAdd(query as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw VaultError.keychainUnavailable(status)
+        SecItemDelete(fallback as CFDictionary)
+        let fallbackStatus = SecItemAdd(fallback as CFDictionary, nil)
+        guard fallbackStatus == errSecSuccess else {
+            throw VaultError.keychainUnavailable(fallbackStatus)
         }
+    }
+
+    private func deleteLegacyItem() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 
     /// Replaces the vault key in the Keychain (used by backup import).

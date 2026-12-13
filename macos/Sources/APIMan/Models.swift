@@ -43,14 +43,27 @@ struct PutVaultMetaRequest: Codable {
     let wrappedKey: String
 }
 
-/// A decrypted item the menu bar shows. `plaintext` may be nil if a stored
-/// entry can't be decrypted (e.g. it was created by a different vault key).
+/// A vault entry as shown in the UI. `plaintext` is populated only after an
+/// explicit user gesture (reveal/copy/edit) and is never retained just because
+/// a list was refreshed. `decryptFailed` distinguishes a failed explicit
+/// decryption from an entry whose plaintext has not been loaded yet.
 struct VaultItem: Identifiable, Hashable {
     let id: String
     let platform: String
     let label: String
     let note: String
     let plaintext: String?
+    let decryptFailed: Bool
+
+    init(id: String, platform: String, label: String, note: String,
+         plaintext: String?, decryptFailed: Bool = false) {
+        self.id = id
+        self.platform = platform
+        self.label = label
+        self.note = note
+        self.plaintext = plaintext
+        self.decryptFailed = decryptFailed
+    }
 }
 
 extension JSONDecoder {
