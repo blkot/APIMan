@@ -33,6 +33,7 @@ rm -rf "$APP_DIR" "$CLI_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$CLI_DIR"
 cp "$BUILD_DIR/$APP_NAME" "$APP_DIR/Contents/MacOS/$APP_NAME"
 cp "$BUILD_DIR/APIManCLI" "$CLI_DIR/$CLI_NAME"
+cp "Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 
 # SwiftPM puts target resources (Icons/*.png) in a <Name>_<Name>.bundle;
 # Bundle.module finds it via Bundle.main.resourceURL.
@@ -55,6 +56,10 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <string>$BUNDLE_ID</string>
     <key>CFBundleExecutable</key>
     <string>$APP_NAME</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleVersion</key>
