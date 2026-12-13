@@ -12,6 +12,7 @@ enum BrokerServiceError: Error, LocalizedError {
     case pendingApproval
     case permissionDenied(String)
     case targetNotFound
+    case profileNotFound(String)
 
     var errorDescription: String? {
         switch self {
@@ -23,6 +24,7 @@ enum BrokerServiceError: Error, LocalizedError {
         case .pendingApproval: return "等待用户在 APIMan 中授权"
         case .permissionDenied(let scope): return "调用方缺少权限：\(scope)"
         case .targetNotFound: return "找不到指定的 key"
+        case .profileNotFound(let name): return "找不到启动配置：\(name)"
         }
     }
 }
@@ -45,6 +47,7 @@ protocol BrokerDataProvider: AnyObject {
 final class BrokerService {
     private let provider: BrokerDataProvider
     private let permissions: PermissionStore
+    private let profileStore: ProfileStore
     private let queue = DispatchQueue(label: "com.wangshenhao.APIMan.broker",
                                      qos: .userInitiated)
     private var listenerFD: Int32 = -1
@@ -55,13 +58,26 @@ final class BrokerService {
     private(set) var isRunning = false
     private(set) var lastError: String?
 
-    init(provider: BrokerDataProvider, permissions: PermissionStore = PermissionStore()) {
+    init(provider: BrokerDataProvider,
+         permissions: PermissionStore = PermissionStore(),
+         profiles: ProfileStore = ProfileStore()) {
         self.provider = provider
         self.permissions = permissions
+        self.profileStore = profiles
     }
 
     var clientSummaries: [ClientSummary] { permissions.clientSummaries() }
     var recentAuditEvents: [AuditEvent] { permissions.auditEvents(limit: 200) }
+    var profiles: [SecretProfile] { profileStore.all() }
+
+    @discardableResult
+    func saveProfile(_ profile: SecretProfile) throws -> SecretProfile {
+        try profileStore.upsert(profile)
+    }
+
+    func deleteProfile(id: String) {
+        profileStore.delete(id: id)
+    }
 
     func updateScopes(clientId: String, scopes: [BrokerScope]) {
         permissions.updateScopes(clientId: clientId, scopes: scopes)
@@ -208,7 +224,8 @@ final class BrokerService {
                     action: request.action.rawValue, secretId: request.secretId,
                     platform: request.platform, label: request.label,
                     result: "denied", authMethod: "none",
-                    durationMs: Int(Date().timeIntervalSince(started) * 1000)))
+                    durationMs: Int(Date().timeIntervalSince(started) * 1000),
+                    profile: request.profile))
             }
         }
     }
@@ -235,7 +252,8 @@ final class BrokerService {
                     action: request.action.rawValue, secretId: request.secretId,
                     platform: request.platform, label: request.label,
                     result: "auth_failed", authMethod: "none",
-                    durationMs: Int(Date().timeIntervalSince(started) * 1000)))
+                    durationMs: Int(Date().timeIntervalSince(started) * 1000),
+                    profile: request.profile))
                 throw error
             }
         }
@@ -262,6 +280,41 @@ final class BrokerService {
             rememberLease(lease)
             response = BrokerResponse(requestId: request.requestId, ok: true,
                                       items: [result.metadata], lease: lease)
+        case .executeProfile:
+            guard let profileName = request.profile, !profileName.isEmpty else {
+                throw BrokerServiceError.invalidRequest
+            }
+            guard let profile = profileStore.profile(named: profileName) else {
+                throw BrokerServiceError.profileNotFound(profileName)
+            }
+            let ttl = min(max(request.ttlSeconds ?? 60, 1), 300)
+            let expiresAt = ISO8601DateFormatter().string(
+                from: Date().addingTimeInterval(TimeInterval(ttl)))
+            var leases: [SecretLease] = []
+            var items: [SecretMetadata] = []
+            for binding in profile.bindings {
+                do {
+                    let result = try await provider.brokerLease(
+                        secretId: binding.entryId, platform: nil, label: nil,
+                        authContext: authContext)
+                    let lease = SecretLease(
+                        leaseId: UUID().uuidString,
+                        secretId: result.metadata.id,
+                        value: result.value,
+                        expiresAt: expiresAt,
+                        env: binding.env)
+                    leases.append(lease)
+                    items.append(result.metadata)
+                    rememberLease(lease)
+                } catch {
+                    if binding.required { throw error }
+                }
+            }
+            response = BrokerResponse(requestId: request.requestId, ok: true,
+                                      items: items, leases: leases)
+        case .listProfiles:
+            response = BrokerResponse(requestId: request.requestId, ok: true,
+                                      profiles: profileStore.all())
         case .createSecret:
             guard let platform = request.platform?.trimmingCharacters(in: .whitespaces),
                   !platform.isEmpty, let value = request.value, !value.isEmpty else {
@@ -301,7 +354,8 @@ final class BrokerService {
             action: request.action.rawValue, secretId: request.secretId,
             platform: request.platform, label: request.label,
             result: "allowed", authMethod: authMethod,
-            durationMs: Int(Date().timeIntervalSince(started) * 1000)))
+            durationMs: Int(Date().timeIntervalSince(started) * 1000),
+            profile: request.profile))
         return response
     }
 
@@ -310,6 +364,7 @@ final class BrokerService {
         case .ping: return nil
         case .listMetadata: return .metadataRead
         case .leaseSecret: return .secretRead
+        case .executeProfile, .listProfiles: return .profileExec
         case .createSecret, .updateSecret: return .secretWrite
         case .deleteSecret: return .secretDelete
         case .listClients, .revokeClient, .listAudit: return .clientAdmin
@@ -328,9 +383,10 @@ final class BrokerService {
             return existing
         }
 
-        // First contact: read-only access can be approved directly. Anything
-        // more powerful must be granted from APIMan's access-control UI.
-        guard scope == .metadataRead || scope == .secretRead else {
+        // First contact: read-only access (including launch profiles) can be
+        // approved directly. Anything more powerful must be granted from
+        // APIMan's access-control UI.
+        guard scope == .metadataRead || scope == .secretRead || scope == .profileExec else {
             throw BrokerServiceError.permissionDenied(
                 "首次连接只允许申请只读权限，请先在 APIMan「访问控制」中授权 \(scope?.rawValue ?? "所需权限")")
         }
@@ -343,7 +399,7 @@ final class BrokerService {
             调用方：\(identity.name)
             Bundle ID：\(identity.bundleId.isEmpty ? "无" : identity.bundleId)
             Team ID：\(identity.teamId.isEmpty ? "无" : identity.teamId)
-            请求：\(request.action.rawValue)
+            请求：\(request.action.rawValue)\(request.profile.map { "（\($0)）" } ?? "")
 
             本次只授予只读权限。管理权限需要到 APIMan「访问控制」中单独开启。
             """
@@ -354,7 +410,7 @@ final class BrokerService {
         guard approved else { throw BrokerServiceError.permissionDenied("用户拒绝授权") }
         return permissions.registerClient(
             identity,
-            scopes: [.metadataRead, .secretRead],
+            scopes: [.metadataRead, .secretRead, .profileExec],
             requireUserPresence: true)
     }
 
@@ -363,6 +419,10 @@ final class BrokerService {
             .compactMap { $0 }
             .filter { !$0.isEmpty }
             .joined(separator: " / ")
+        if let profile = request.profile {
+            let count = profileStore.profile(named: profile)?.bindings.count ?? 0
+            return "「\(identity.name)」请求\(actionTitle(request.action))：\(profile)（\(count) 个 key）"
+        }
         let detail = target.isEmpty ? (request.secretId ?? "API Key") : target
         return "「\(identity.name)」请求\(actionTitle(request.action))：\(detail)"
     }
@@ -372,6 +432,8 @@ final class BrokerService {
         case .ping: return "连接"
         case .listMetadata: return "查看元数据"
         case .leaseSecret: return "读取 key"
+        case .executeProfile: return "执行启动配置"
+        case .listProfiles: return "查看启动配置"
         case .createSecret: return "创建 key"
         case .updateSecret: return "修改 key"
         case .deleteSecret: return "删除 key"
@@ -409,6 +471,7 @@ private extension BrokerServiceError {
         case .pendingApproval: return "pending_approval"
         case .permissionDenied: return "permission_denied"
         case .targetNotFound: return "target_not_found"
+        case .profileNotFound: return "profile_not_found"
         }
     }
 }

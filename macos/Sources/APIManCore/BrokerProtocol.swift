@@ -40,6 +40,8 @@ public enum BrokerAction: String, Codable {
     case ping = "ping"
     case listMetadata = "secret.metadata.list"
     case leaseSecret = "secret.lease"
+    case executeProfile = "profile.exec"
+    case listProfiles = "profile.list"
     case createSecret = "secret.create"
     case updateSecret = "secret.update"
     case deleteSecret = "secret.delete"
@@ -51,6 +53,7 @@ public enum BrokerAction: String, Codable {
 public enum BrokerScope: String, Codable, CaseIterable {
     case metadataRead = "secret.metadata.read"
     case secretRead = "secret.read"
+    case profileExec = "profile.exec"
     case secretWrite = "secret.write"
     case secretDelete = "secret.delete"
     case clientAdmin = "client.admin"
@@ -68,6 +71,7 @@ public struct BrokerRequest: Codable {
     public var value: String?
     public var note: String?
     public var clientId: String?
+    public var profile: String?
 
     public init(action: BrokerAction,
                 secretId: String? = nil,
@@ -77,7 +81,8 @@ public struct BrokerRequest: Codable {
                 ttlSeconds: Int? = nil,
                 value: String? = nil,
                 note: String? = nil,
-                clientId: String? = nil) {
+                clientId: String? = nil,
+                profile: String? = nil) {
         self.protocolVersion = BrokerProtocol.version
         self.requestId = UUID().uuidString
         self.action = action
@@ -89,6 +94,7 @@ public struct BrokerRequest: Codable {
         self.value = value
         self.note = note
         self.clientId = clientId
+        self.profile = profile
     }
 }
 
@@ -113,12 +119,17 @@ public struct SecretLease: Codable {
     public let secretId: String
     public let value: String
     public let expiresAt: String
+    /// Present for profile leases so the CLI knows which environment variable
+    /// receives this value. It is never stored by the broker.
+    public let env: String?
 
-    public init(leaseId: String, secretId: String, value: String, expiresAt: String) {
+    public init(leaseId: String, secretId: String, value: String,
+                expiresAt: String, env: String? = nil) {
         self.leaseId = leaseId
         self.secretId = secretId
         self.value = value
         self.expiresAt = expiresAt
+        self.env = env
     }
 }
 
@@ -158,11 +169,13 @@ public struct AuditEvent: Codable, Identifiable, Hashable {
     public let result: String
     public let authMethod: String
     public let durationMs: Int
+    public let profile: String?
 
     public init(id: String = UUID().uuidString, timestamp: String = ISO8601DateFormatter().string(from: Date()),
                 clientId: String, clientName: String, action: String,
                 secretId: String?, platform: String?, label: String?,
-                result: String, authMethod: String, durationMs: Int) {
+                result: String, authMethod: String, durationMs: Int,
+                profile: String? = nil) {
         self.id = id
         self.timestamp = timestamp
         self.clientId = clientId
@@ -174,6 +187,7 @@ public struct AuditEvent: Codable, Identifiable, Hashable {
         self.result = result
         self.authMethod = authMethod
         self.durationMs = durationMs
+        self.profile = profile
     }
 }
 
@@ -185,8 +199,10 @@ public struct BrokerResponse: Codable {
     public let errorCode: String?
     public let items: [SecretMetadata]?
     public let lease: SecretLease?
+    public let leases: [SecretLease]?
     public let clients: [ClientSummary]?
     public let audit: [AuditEvent]?
+    public let profiles: [SecretProfile]?
 
     public init(requestId: String,
                 ok: Bool,
@@ -194,8 +210,10 @@ public struct BrokerResponse: Codable {
                 errorCode: String? = nil,
                 items: [SecretMetadata]? = nil,
                 lease: SecretLease? = nil,
+                leases: [SecretLease]? = nil,
                 clients: [ClientSummary]? = nil,
-                audit: [AuditEvent]? = nil) {
+                audit: [AuditEvent]? = nil,
+                profiles: [SecretProfile]? = nil) {
         self.protocolVersion = BrokerProtocol.version
         self.requestId = requestId
         self.ok = ok
@@ -203,8 +221,10 @@ public struct BrokerResponse: Codable {
         self.errorCode = errorCode
         self.items = items
         self.lease = lease
+        self.leases = leases
         self.clients = clients
         self.audit = audit
+        self.profiles = profiles
     }
 
     public static func failure(requestId: String, code: String, message: String) -> BrokerResponse {

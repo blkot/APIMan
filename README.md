@@ -101,7 +101,7 @@ swift run                                   # 简单跑（开发）
 - **跨平台同步**：在「备份」页输入主密码（或新同步密码）→「启用 / 更新同步密码」，把 vault key 包裹后存到服务器。之后 Web/Windows 输入 Token + 同一密码即可解锁，无需备份文件；忘记原主密码也可以直接设一个新的同步密码。
 - 设置里仍可**导出备份 / 从备份恢复**：备份文件用导出密码加密（PBKDF2 + AES-GCM 包裹主密钥），作为迁移或灾难恢复的后备通道。
 - **平台图标**：列表和分组标题显示各平台 logo。图标是本地文件（`macos/Sources/APIMan/Icons/`，命名规则见该目录 README），没有图标文件的平台（含自定义名称）自动显示品牌色字母头像；放入 PNG 后重新 `./Scripts/make-app.sh` 即生效。
-- **第三方应用访问**：内置本地 Key Broker，通过 Unix domain socket 向本机应用提供元数据、单条 key 读取和管理接口。首次连接需用户确认，读取/写入/删除需 Touch ID 或 macOS 密码；支持 `apiman` CLI、访问控制 UI 和审计日志。详见 [docs/key-broker.md](docs/key-broker.md)。
+- **第三方应用访问**：内置本地 Key Broker，通过 Unix domain socket 向本机应用提供元数据、单条 key 读取、多 key 启动配置（Profile）和管理接口。首次连接需用户确认，读取/写入/删除需 Touch ID 或 macOS 密码；支持 `apiman` CLI、启动配置/访问控制 UI 和审计日志。详见 [docs/key-broker.md](docs/key-broker.md)。
 
 ### 验证部署连通性
 

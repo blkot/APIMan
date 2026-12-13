@@ -65,3 +65,41 @@ final class BrokerFrameTests: XCTestCase {
         XCTAssertEqual(decoded, payload)
     }
 }
+
+final class ProfileStoreTests: XCTestCase {
+    func testProfileStoreRoundtripAndValidation() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apiman-profiles-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = ProfileStore(fileURL: url)
+        let profile = SecretProfile(
+            name: "nbt",
+            bindings: [
+                ProfileBinding(entryId: "secret-openai", env: "NBT_LLM_OPENAI"),
+                ProfileBinding(entryId: "secret-deepseek", env: "NBT_LLM_DEEPSEEK", required: false)
+            ])
+        let saved = try store.upsert(profile)
+        XCTAssertEqual(store.all().count, 1)
+        XCTAssertEqual(store.profile(named: "NBT")?.id, saved.id)
+        XCTAssertEqual(store.profile(named: "nbt")?.bindings.count, 2)
+
+        XCTAssertThrowsError(try store.upsert(SecretProfile(
+            name: "invalid",
+            bindings: [ProfileBinding(entryId: "x", env: "not-valid")])))
+        XCTAssertThrowsError(try store.upsert(SecretProfile(
+            name: "duplicate",
+            bindings: [
+                ProfileBinding(entryId: "a", env: "NBT_LLM_OPENAI"),
+                ProfileBinding(entryId: "b", env: "NBT_LLM_OPENAI")
+            ])))
+    }
+
+    func testProfileRequestRoundtrip() throws {
+        let request = BrokerRequest(action: .executeProfile, ttlSeconds: 90, profile: "nbt")
+        let data = try BrokerProtocol.encode(request)
+        let decoded = try BrokerProtocol.decode(BrokerRequest.self, from: data)
+        XCTAssertEqual(decoded.action, .executeProfile)
+        XCTAssertEqual(decoded.profile, "nbt")
+        XCTAssertEqual(decoded.ttlSeconds, 90)
+    }
+}

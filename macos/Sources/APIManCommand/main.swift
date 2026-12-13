@@ -10,6 +10,8 @@ apiman — 通过本地 APIMan Broker 访问 API Key
   apiman get --platform <平台> [--label <标签>] [--ttl <秒>]
   apiman exec --id <id> --env <变量名> -- <命令> [参数...]
   apiman exec --platform <平台> [--label <标签>] --env <变量名> -- <命令> [参数...]
+  apiman exec --profile <名称> [--ttl <秒>] -- <命令> [参数...]
+  apiman profiles
   apiman create --platform <平台> [--label <标签>] [--note <备注>] --value <key>
   apiman update --id <id> [--platform <平台>] [--label <标签>] [--note <备注>] --value <key>
   apiman delete --id <id>
@@ -72,26 +74,7 @@ private func selectSecret(_ args: [String]) -> BrokerRequest {
                          ttlSeconds: parseTTL(args))
 }
 
-private func runExec(_ args: [String]) {
-    guard let separator = args.firstIndex(of: "--"), separator + 1 < args.count else {
-        fail("exec 需要在 -- 后提供命令")
-    }
-    let command = Array(args[(separator + 1)...])
-    guard let envName = argumentValue("--env", in: args), !envName.isEmpty else {
-        fail("exec 需要 --env <变量名>")
-    }
-    var request = selectSecret(args)
-    request = BrokerRequest(action: .leaseSecret,
-                            secretId: request.secretId,
-                            platform: request.platform,
-                            label: request.label,
-                            purpose: "为子进程 \(command[0]) 注入 \(envName)",
-                            ttlSeconds: request.ttlSeconds)
-    let response = send(request)
-    guard let lease = response.lease else { fail("Broker 未返回 lease") }
-
-    var environment = ProcessInfo.processInfo.environment
-    environment[envName] = lease.value
+private func launch(_ command: [String], environment: [String: String]) -> Never {
     let process = Process()
     // /usr/bin/env preserves normal PATH lookup for tools like python3/npm.
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -104,6 +87,49 @@ private func runExec(_ args: [String]) {
     } catch {
         fail("无法启动命令: \(error.localizedDescription)")
     }
+}
+
+private func runExec(_ args: [String]) {
+    guard let separator = args.firstIndex(of: "--"), separator + 1 < args.count else {
+        fail("exec 需要在 -- 后提供命令")
+    }
+    let command = Array(args[(separator + 1)...])
+    let optionArgs = Array(args[..<separator])
+
+    var environment = ProcessInfo.processInfo.environment
+
+    if let profileName = argumentValue("--profile", in: optionArgs), !profileName.isEmpty {
+        if argumentValue("--env", in: optionArgs) != nil {
+            fail("使用 --profile 时，环境变量名由 Profile 定义，不能再传 --env")
+        }
+        let response = send(BrokerRequest(
+            action: .executeProfile,
+            purpose: "为子进程 \(command[0]) 注入启动配置 \(profileName)",
+            ttlSeconds: parseTTL(optionArgs),
+            profile: profileName))
+        let leases = response.leases ?? []
+        for lease in leases {
+            guard let env = lease.env, !env.isEmpty else {
+                fail("Broker 返回的 Profile lease 缺少环境变量名")
+            }
+            environment[env] = lease.value
+        }
+        launch(command, environment: environment)
+    }
+
+    guard let envName = argumentValue("--env", in: optionArgs), !envName.isEmpty else {
+        fail("exec 需要 --env <变量名>，或使用 --profile <名称>")
+    }
+    let request = selectSecret(optionArgs)
+    let response = send(BrokerRequest(action: .leaseSecret,
+                                      secretId: request.secretId,
+                                      platform: request.platform,
+                                      label: request.label,
+                                      purpose: "为子进程 \(command[0]) 注入 \(envName)",
+                                      ttlSeconds: request.ttlSeconds))
+    guard let lease = response.lease else { fail("Broker 未返回 lease") }
+    environment[envName] = lease.value
+    launch(command, environment: environment)
 }
 
 let args = Array(CommandLine.arguments.dropFirst())
@@ -134,6 +160,10 @@ case "get":
 
 case "exec":
     runExec(args)
+
+case "profiles":
+    let response = send(BrokerRequest(action: .listProfiles))
+    printJSON(response.profiles ?? [])
 
 case "create":
     guard let platform = argumentValue("--platform", in: args),

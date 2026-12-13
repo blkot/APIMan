@@ -73,7 +73,7 @@ struct AccessControlTab: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(event.clientName) · \(event.action)")
                                 .font(.caption.weight(.medium))
-                            Text([event.platform, event.label].compactMap { $0 }.joined(separator: " / "))
+                            Text(event.profile ?? [event.platform, event.label].compactMap { $0 }.joined(separator: " / "))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -115,6 +115,7 @@ struct AccessControlTab: View {
             HStack(spacing: 14) {
                 scopeToggle(client, scope: .metadataRead, label: "元数据")
                 scopeToggle(client, scope: .secretRead, label: "读取")
+                scopeToggle(client, scope: .profileExec, label: "启动配置")
                 scopeToggle(client, scope: .secretWrite, label: "写入")
                 scopeToggle(client, scope: .secretDelete, label: "删除")
                 scopeToggle(client, scope: .clientAdmin, label: "管理授权")

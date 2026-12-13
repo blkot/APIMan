@@ -108,7 +108,7 @@ apiman get --platform OpenAI --label 生产 --ttl 60
 
 `--ttl` 范围为 1–300 秒，默认 60 秒。每次请求都会触发 Touch ID 或 macOS 密码。
 
-### 注入子进程环境变量
+### 注入单个子进程环境变量
 
 ```bash
 apiman exec --platform OpenAI --label 生产 \
@@ -117,6 +117,49 @@ apiman exec --platform OpenAI --label 生产 \
 ```
 
 子进程退出后 lease 到期；key 不出现在 APIMan 配置文件或第三方应用配置中。
+
+### 多 key 启动配置（Profile）
+
+对于同时使用多个 LLM Provider 的长期应用（例如 NBT），在 APIMan 主窗口的
+「启动配置」页创建一个 Profile，例如 `nbt`：
+
+```text
+NBT_LLM_OPENAI    ← OpenAI / 生产
+NBT_LLM_DEEPSEEK  ← DeepSeek / 个人
+NBT_LLM_DASHSCOPE ← 百炼 / 生产（optional）
+```
+
+Profile 只保存 vault 条目 ID 和环境变量名，不保存 key 明文。启动时：
+
+```bash
+apiman exec --profile nbt -- node src/server/main.ts --serve-web
+```
+
+一次 Touch ID / macOS 密码确认后，CLI 会：
+
+1. 从 Broker 取得 Profile 中所有 required / optional key 的短期 lease；
+2. 将每个 key 注入对应的环境变量；
+3. 启动子进程；
+4. 不把 key 写入磁盘。
+
+`required` 绑定缺失时启动失败；`optional` 绑定缺失时跳过。当前子进程已获得的
+明文 key 不会因 lease 到期而自动失效；lease 只约束 Broker 的发放行为。
+
+查看 Agent 可以读取的 Profile 列表：
+
+```bash
+apiman profiles
+```
+
+### 访问权限
+
+首次使用 `apiman exec --profile` 或 `apiman profiles` 时，APIMan 弹出确认框并授予：
+
+- `secret.metadata.read`
+- `secret.read`
+- `profile.exec`
+
+写入、删除和管理授权仍需在 APIMan「访问控制」中手动开启。
 
 ### 管理 key
 
@@ -142,13 +185,24 @@ apiman audit --limit 50
 
 ## 5. 访问控制 UI
 
-APIMan 主窗口新增「访问控制」标签页，包含：
+APIMan 主窗口新增「启动配置」和「访问控制」标签页。
+
+「启动配置」包含：
+
+- 创建 / 编辑 / 删除多 key Profile；
+- 为每个绑定选择 vault 条目；
+- 指定环境变量名；
+- 标记 required / optional；
+- 显示 Profile 中的引用关系，不显示 key 明文。
+
+「访问控制」包含：
 
 - Broker 运行状态；
 - 已授权客户端列表；
 - 每个客户端的 scope 开关：
   - 元数据；
   - 读取；
+  - 启动配置；
   - 写入；
   - 删除；
   - 管理授权；
@@ -219,6 +273,7 @@ curl -fsS "http://<nas>:11111/api/audit?limit=100" \
 ## 8. 当前实现边界
 
 - Broker 通过 Unix domain socket 提供跨语言接口，Swift 客户端可以通过官方 `apiman` CLI 调用；XPC 仅作为后续可选增强。
+- `apiman exec` 的调用方在 Broker 视角中是已签名的 `apiman` CLI，不是被启动的 Node 应用；当前授权按 CLI 客户端和 Profile 管理，严格身份隔离需后续使用专用签名启动器。
 - Touch ID 控制的是“key 被释放”的时刻，不能阻止已获授权的客户端在拿到 key 后主动泄漏。
 - 对不完全信任的客户端，推荐使用 `apiman exec --env` 注入，或后续增加本地请求代理模式。
 - root / 已控制当前用户会话的恶意软件不在防护范围内。
