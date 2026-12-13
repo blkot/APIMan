@@ -12,6 +12,12 @@ struct KeyEntry: Codable, Identifiable, Hashable {
     let updatedAt: Date
 }
 
+/// Public health response from the backend.
+struct HealthInfo: Codable {
+    let status: String
+    let version: String?
+}
+
 /// Payload sent to POST /api/keys. Encryption happens locally first.
 /// `id` is optional and only set when restoring from a backup.
 struct CreateKeyRequest: Codable {

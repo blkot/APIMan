@@ -279,6 +279,13 @@ summary:focus-visible {
   line-height: 1.5;
 }
 
+.version-note {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
 .status {
   min-height: 18px;
   font-size: 12px;

@@ -17,6 +17,7 @@ import (
 
 	"github.com/wangshenhao/apiman/server/internal/api"
 	"github.com/wangshenhao/apiman/server/internal/store"
+	"github.com/wangshenhao/apiman/server/internal/version"
 )
 
 func main() {
@@ -65,7 +66,8 @@ func main() {
 		if useTLS {
 			scheme = "https"
 		}
-		log.Printf("apiman server listening on %s (%s, db: %s)", addr, scheme, dbPath)
+		log.Printf("apiman server v%s listening on %s (%s, db: %s)",
+			version.Version, addr, scheme, dbPath)
 		var err error
 		if useTLS {
 			err = srv.ListenAndServeTLS(tlsCert, tlsKey)

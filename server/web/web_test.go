@@ -58,3 +58,14 @@ func TestProviderIconServed(t *testing.T) {
 		t.Fatalf("GET /icons/openai.png: content-type %q, want image/png", got)
 	}
 }
+
+func TestVersionDisplays(t *testing.T) {
+	index := get(t, "/").Body.String()
+	if !strings.Contains(index, `id="auth-version"`) || !strings.Contains(index, `id="version-info"`) {
+		t.Fatalf("index is missing version display elements")
+	}
+	js := get(t, "/app.js").Body.String()
+	if !strings.Contains(js, "WEB_VERSION") || !strings.Contains(js, "loadServerVersion") {
+		t.Fatalf("app.js is missing web/server version display logic")
+	}
+}

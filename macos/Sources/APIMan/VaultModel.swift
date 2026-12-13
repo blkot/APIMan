@@ -31,6 +31,7 @@ final class VaultModel: ObservableObject {
     /// Entries whose stored ciphertext can't be decrypted with the current
     /// vault key (wrong master password / key replaced).
     @Published private(set) var undecryptableCount = 0
+    @Published private(set) var serverVersion: String?
 
     @Published var serverConfig: ServerConfig {
         didSet { persistServerConfig() }
@@ -191,6 +192,7 @@ final class VaultModel: ObservableObject {
             applyMetadata(entries: entries)
             state = .unlocked
             AppLog.info("refresh ok: \(entries.count) entries")
+            await loadServerVersion()
         } catch {
             // Keep showing whatever we already have on a transient failure —
             // only go to the error screen when there is nothing to show.
@@ -200,6 +202,16 @@ final class VaultModel: ObservableObject {
             } else {
                 AppLog.error("refresh failed, keeping cached data: \(error.localizedDescription)")
             }
+        }
+    }
+
+    private func loadServerVersion() async {
+        do {
+            let health = try await APIClient(config: serverConfig).health()
+            serverVersion = health.version
+        } catch {
+            // Version display is best-effort; do not turn a transient health
+            // failure into a vault error.
         }
     }
 

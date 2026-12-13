@@ -148,6 +148,17 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
 
 > **信任提示**：Web 端需要信任服务端下发的 JS。若你的威胁模型包含"服务器本身不可信"，仍建议使用 macOS 客户端。
 
+## 版本号
+
+- 后端版本：`server/internal/version/version.txt`
+- Web 版本：`server/web/app.js` 中的 `WEB_VERSION`
+- macOS App 版本：`macos/VERSION`；构建号：`macos/BUILD`
+- 当前版本：**1.1.0**
+
+后端通过 `GET /api/health` 和 `GET /api/version` 暴露版本；Web 页脚与登录页显示
+`Web v...` 和服务端版本；macOS App 在主窗口底部及菜单栏弹窗显示 App 版本，并在连接
+服务器后显示服务器版本。
+
 ## API
 
 | 方法 | 路径 | 说明 |

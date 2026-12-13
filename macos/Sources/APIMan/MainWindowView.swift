@@ -4,21 +4,44 @@ import SwiftUI
 /// features live here — the menu bar popover is only a quick-copy shortcut
 /// for the vault.
 struct MainWindowView: View {
+    @EnvironmentObject var vault: VaultModel
+
     var body: some View {
-        TabView {
-            KeyManagementTab()
-                .tabItem { Label("密钥", systemImage: "key") }
-            ConnectionTab()
-                .tabItem { Label("连接", systemImage: "network") }
-            BackupTab()
-                .tabItem { Label("备份", systemImage: "externaldrive") }
-            LaunchProfilesTab()
-                .tabItem { Label("启动配置", systemImage: "square.stack.3d.up") }
-            AccessControlTab()
-                .tabItem { Label("访问控制", systemImage: "person.badge.key") }
+        VStack(spacing: 0) {
+            TabView {
+                KeyManagementTab()
+                    .tabItem { Label("密钥", systemImage: "key") }
+                ConnectionTab()
+                    .tabItem { Label("连接", systemImage: "network") }
+                BackupTab()
+                    .tabItem { Label("备份", systemImage: "externaldrive") }
+                LaunchProfilesTab()
+                    .tabItem { Label("启动配置", systemImage: "square.stack.3d.up") }
+                AccessControlTab()
+                    .tabItem { Label("访问控制", systemImage: "person.badge.key") }
+            }
+            .padding(16)
+
+            Divider()
+
+            HStack {
+                Text("APIMan \(AppVersion.display)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                if let serverVersion = vault.serverVersion {
+                    Text("· 服务器 v\(serverVersion)")
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text("端到端加密")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 6)
         }
-        .padding(16)
-        .frame(minWidth: 620, minHeight: 440)
+        .frame(minWidth: 620, minHeight: 470)
     }
 }
 

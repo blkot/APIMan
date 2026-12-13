@@ -74,6 +74,17 @@ struct APIClient {
         }
     }
 
+    func health() async throws -> HealthInfo {
+        let req = try request("GET", path: "api/health")
+        let (data, resp) = try await perform(req)
+        try validate(resp)
+        do {
+            return try JSONDecoder.apiman().decode(HealthInfo.self, from: data)
+        } catch {
+            throw APIError.decodingFailed(error.localizedDescription)
+        }
+    }
+
     func listKeys() async throws -> [KeyEntry] {
         let req = try request("GET", path: "api/keys")
         let (data, resp) = try await perform(req)

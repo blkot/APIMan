@@ -21,6 +21,8 @@ CONFIG="${CONFIG:-release}"
 IDENTITY="${CODESIGN_IDENTITY:--}"
 BUILD_DIR=".build/$CONFIG"
 DIST_DIR="dist"
+VERSION="$(tr -d '[:space:]' < VERSION)"
+BUILD_NUMBER="$(tr -d '[:space:]' < BUILD)"
 
 echo "== Building ($CONFIG) =="
 swift build -c "$CONFIG" --disable-sandbox --product APIMan
@@ -63,9 +65,9 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleVersion</key>
-    <string>1.0.0</string>
+    <string>$BUILD_NUMBER</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>$VERSION</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>

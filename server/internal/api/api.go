@@ -70,7 +70,8 @@ func observeRequests(st *store.Store, next http.Handler) http.Handler {
 		log.Printf("%s %s %s -> %d (%s)",
 			r.RemoteAddr, r.Method, r.URL.Path, rec.status, elapsed)
 
-		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" {
+		if strings.HasPrefix(r.URL.Path, "/api/") &&
+			r.URL.Path != "/api/health" && r.URL.Path != "/api/version" {
 			principalName := meta.PrincipalName
 			if principalName == "" {
 				principalName = "anonymous"

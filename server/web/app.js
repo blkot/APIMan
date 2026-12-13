@@ -9,6 +9,7 @@ const SALT_SIZE = 16;
 const NONCE_SIZE = 12;
 const TAG_SIZE = 16;
 const CUSTOM = 'Custom';
+const WEB_VERSION = '1.1.0';
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
 const COMMON_PLATFORMS = [
@@ -86,6 +87,8 @@ const STORAGE = {
   token: 'apiman.token',
   remember: 'apiman.rememberToken'
 };
+
+let serverVersion = '';
 
 const state = {
   token: '',
@@ -291,11 +294,39 @@ async function api(method, path, body) {
   }
 }
 
+function updateVersionLabels() {
+  const text = 'Web v' + WEB_VERSION + (serverVersion ? ' · Server v' + serverVersion : '');
+  const authVersion = $('#auth-version');
+  const appVersion = $('#version-info');
+  if (authVersion) authVersion.textContent = text;
+  if (appVersion) appVersion.textContent = text;
+}
+
+async function loadServerVersion() {
+  try {
+    const response = await fetch('api/health', { headers: { Accept: 'application/json' } });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (data && typeof data.version === 'string') {
+      serverVersion = data.version;
+      updateVersionLabels();
+    }
+  } catch {
+    // Version display is informational; connectivity errors are reported by
+    // the normal test-connection and API paths.
+  }
+}
+
 async function testConnection() {
   setAuthStatus('正在测试连接…', false);
   try {
     const response = await fetch('api/health', { headers: { Accept: 'application/json' } });
     if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    if (data && typeof data.version === 'string') {
+      serverVersion = data.version;
+      updateVersionLabels();
+    }
     setAuthStatus('连接成功', false);
   } catch (error) {
     setAuthStatus('连接失败：' + error.message, true);
@@ -1153,6 +1184,8 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#token').value = state.token;
   $('#remember-token').checked = localStorage.getItem(STORAGE.remember) !== '0';
   wireEvents();
+  updateVersionLabels();
+  loadServerVersion();
   showAuth();
   if (!cryptoAvailable()) {
     $('#insecure-note').hidden = false;

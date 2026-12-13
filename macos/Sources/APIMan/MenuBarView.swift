@@ -102,6 +102,10 @@ struct MenuBarView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Text("v\(AppVersion.short)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+
                 Button("刷新") {
                     Task { await vault.refresh() }
                 }
