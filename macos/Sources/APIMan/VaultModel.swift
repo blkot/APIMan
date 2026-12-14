@@ -565,6 +565,30 @@ final class VaultModel: ObservableObject {
                                     profileBindingError: bindingError)
     }
 
+    func refreshOpenCodeServiceAccount(
+        issuer: VaultItem
+    ) async throws -> OpenCodeServiceAccountSnapshot {
+        let reason = "检查 OpenCode 子 Key 状态"
+        let context = try await UserPresenceAuthenticator.authenticate(reason: reason)
+        guard let vaultKey = crypto.loadVaultKey(reason: reason, context: context),
+              let issuerEntry = rawEntries.first(where: { $0.id == issuer.id }),
+              issuerEntry.credentialKind == .issuer,
+              let managementToken = crypto.decrypt(issuerEntry.cipher, using: vaultKey) else {
+            throw VaultError.issuerNotReleasable
+        }
+        let snapshot = try await OpenCodeAPIClient()
+            .serviceAccountSnapshot(managementToken: managementToken)
+        let byID = Dictionary(uniqueKeysWithValues: snapshot.keys.map { ($0.id, $0) })
+        for record in issuedCredentials.all()
+        where record.parentIssuerEntryId == issuer.id && record.revokedAt == nil {
+            if let remote = byID[record.providerKeyId], remote.status != "active" {
+                issuedCredentials.markRevoked(id: record.id)
+            }
+        }
+        AppLog.info("refreshed OpenCode service account: issuer=\(issuer.id) keys=\(snapshot.keys.count)")
+        return snapshot
+    }
+
     func revokeOpenCodeCredential(_ record: IssuedCredentialRecord) async throws {
         guard record.provider == "opencode",
               let issuerEntry = rawEntries.first(where: { $0.id == record.parentIssuerEntryId }),

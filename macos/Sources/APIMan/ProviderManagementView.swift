@@ -12,6 +12,8 @@ struct ProviderManagementTab: View {
     @State private var revision = 0
     @State private var selectedIssuer: VaultItem?
     @State private var showIssueSheet = false
+    @State private var remoteSnapshots: [String: OpenCodeServiceAccountSnapshot] = [:]
+    @State private var checkingIssuerID: String?
 
     private var issuedRecords: [IssuedCredentialRecord] {
         _ = revision
@@ -99,8 +101,30 @@ struct ProviderManagementTab: View {
                                 Text("不可释放给 Broker / Profile")
                                     .font(.caption2)
                                     .foregroundStyle(.orange)
+                                if let snapshot = remoteSnapshots[item.id] {
+                                    Text("远端 \(snapshot.activeKeys.count) active / \(snapshot.keys.count) total")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             Spacer()
+                            Button(checkingIssuerID == item.id ? "检查中…" : "检查远端") {
+                                checkingIssuerID = item.id
+                                Task {
+                                    do {
+                                        remoteSnapshots[item.id] = try await vault
+                                            .refreshOpenCodeServiceAccount(issuer: item)
+                                        statusMessage = "已刷新远端 Key 状态"
+                                        statusIsError = false
+                                    } catch {
+                                        statusMessage = error.localizedDescription
+                                        statusIsError = true
+                                    }
+                                    checkingIssuerID = nil
+                                    revision += 1
+                                }
+                            }
+                            .disabled(checkingIssuerID != nil)
                             Button("签发 Key") {
                                 selectedIssuer = item
                                 showIssueSheet = true

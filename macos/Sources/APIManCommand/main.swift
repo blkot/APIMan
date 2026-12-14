@@ -14,6 +14,7 @@ apiman — 通过本地 APIMan Broker 访问 API Key
   apiman profiles
   apiman provider opencode check [--json] [--base-url <URL>] --stdin
   apiman provider opencode probe [--json] [--base-url <URL>] --stdin
+  apiman provider opencode list [--json] [--base-url <URL>] --stdin
   apiman create --platform <平台> [--label <标签>] [--note <备注>] --value <key>
   apiman update --id <id> [--platform <平台>] [--label <标签>] [--note <备注>] --value <key>
   apiman delete --id <id>
@@ -316,6 +317,83 @@ private func runOpenCodeProbe(_ args: [String]) {
     }
 }
 
+private struct OpenCodeKeySummary: Encodable {
+    let id: String
+    let name: String
+    let status: String
+    let scopes: [String]
+    let expiresAt: String?
+    let lastUsedAt: String?
+}
+
+private struct OpenCodeListOutput: Encodable {
+    let accountId: String
+    let accountName: String
+    let activeKeys: Int
+    let totalKeys: Int
+    let keys: [OpenCodeKeySummary]
+}
+
+private func runOpenCodeList(_ args: [String]) {
+    guard hasFlag("--stdin", in: args) else {
+        fail("为避免 Key 进入 shell 历史，请使用 --stdin 传入管理 Key")
+    }
+    let key = readSecretFromStandardInput()
+    let baseURL: URL
+    if let raw = argumentValue("--base-url", in: args) {
+        guard let url = URL(string: raw) else { fail("--base-url 无效") }
+        baseURL = url
+    } else {
+        baseURL = URL(string: "https://opencode.ai")!
+    }
+
+    let semaphore = DispatchSemaphore(value: 0)
+    var result: Result<OpenCodeServiceAccountSnapshot, Error>?
+    Task {
+        do {
+            result = .success(try await OpenCodeAPIClient(baseURL: baseURL)
+                .serviceAccountSnapshot(managementToken: key))
+        } catch {
+            result = .failure(error)
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+
+    switch result {
+    case .success(let snapshot):
+        let output = OpenCodeListOutput(
+            accountId: snapshot.accountId,
+            accountName: snapshot.accountName,
+            activeKeys: snapshot.activeKeys.count,
+            totalKeys: snapshot.keys.count,
+            keys: snapshot.keys.map {
+                OpenCodeKeySummary(
+                    id: $0.id, name: $0.name, status: $0.status,
+                    scopes: $0.scopes, expiresAt: $0.expiresAt,
+                    lastUsedAt: $0.lastUsedAt)
+            })
+        if hasFlag("--json", in: args) {
+            printJSON(output)
+        } else {
+            print("service account: \(snapshot.accountName) (\(snapshot.accountId))")
+            print("active / total: \(snapshot.activeKeys.count) / \(snapshot.keys.count)")
+            for key in snapshot.keys {
+                print("")
+                print("\(key.status.uppercased())  \(key.name)")
+                print("  id: \(key.id)")
+                print("  scopes: \(key.scopes.joined(separator: ", "))")
+                print("  expires: \(key.expiresAt ?? "never")")
+                print("  last used: \(key.lastUsedAt ?? "never")")
+            }
+        }
+    case .failure(let error):
+        fail(error.localizedDescription)
+    case .none:
+        fail("OpenCode 列表请求未返回结果")
+    }
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else {
     print(usage)
@@ -358,8 +436,10 @@ case "provider":
         runOpenCodeCheck(Array(args.dropFirst(3)))
     case "probe":
         runOpenCodeProbe(Array(args.dropFirst(3)))
+    case "list":
+        runOpenCodeList(Array(args.dropFirst(3)))
     default:
-        fail("未知 provider opencode 命令；当前支持：check、probe")
+        fail("未知 provider opencode 命令；当前支持：check、probe、list")
     }
 
 case "create":

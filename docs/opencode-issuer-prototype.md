@@ -246,6 +246,15 @@ unset OPENCODE_MANAGEMENT_KEY
 - 不发送 Cookie；
 - 绝不发送 `POST`，因此不会创建 Key。
 
+列出远端 Key：
+
+```bash
+read -s OPENCODE_MANAGEMENT_KEY
+printf '%s' "$OPENCODE_MANAGEMENT_KEY" | \
+  .build/release/APIManCLI provider opencode list --stdin
+unset OPENCODE_MANAGEMENT_KEY
+```
+
 结果解释：
 
 - `GET 200`：Bearer 认证很可能可用于该接口；
@@ -272,6 +281,37 @@ unset OPENCODE_MANAGEMENT_KEY
 - HTTP `200`
 - 响应包含 `key.id`、`token`、scopes、expiresAt
 - 没有使用浏览器 Cookie
+
+查询实测：
+
+```http
+GET /console/api/service-accounts/{serviceAccountId}
+Authorization: Bearer <management-key>
+x-org-id: <workspace-id>
+Origin: https://opencode.ai
+Referer: https://opencode.ai/console/
+```
+
+返回：
+
+```json
+{
+  "account": {"id": "<service-account-id>", "name": "<name>"},
+  "keys": [
+    {
+      "id": "<provider-key-id>",
+      "name": "<name>",
+      "permissions": "restricted",
+      "scopes": ["<scope>"],
+      "tokenHint": "<prefix>",
+      "status": "active|revoked",
+      "expiresAt": "<timestamp|null>",
+      "lastUsedAt": "<timestamp|null>",
+      "createdAt": "<timestamp>"
+    }
+  ]
+}
+```
 
 撤销实测：
 
@@ -307,7 +347,9 @@ Content-Type: application/json
 - 保存 `providerKeyId`、scopes、expiresAt 生命周期元数据；
 - 可选自动绑定到 Profile 和环境变量；
 - 发起真实撤销，成功后清理本地条目；
-- 撤销前必须 Touch ID / macOS 密码。
+- 撤销前必须 Touch ID / macOS 密码；
+- 拉取 Service Account 的远端 Key 列表，显示 active/revoked 状态；
+- 本地生命周期记录与远端 revoked 状态进行对齐。
 
 ---
 

@@ -39,6 +39,27 @@ public struct OpenCodeIssuedKey {
     }
 }
 
+public struct OpenCodeAccountKey: Decodable, Identifiable, Hashable {
+    public let id: String
+    public let name: String
+    public let permissions: String
+    public let scopes: [String]
+    public let tokenHint: String?
+    public let status: String
+    public let expiresAt: String?
+    public let lastUsedAt: String?
+    public let createdAt: String
+}
+
+public struct OpenCodeServiceAccountSnapshot {
+    public let accountId: String
+    public let accountName: String
+    public let keys: [OpenCodeAccountKey]
+
+    public var activeKeys: [OpenCodeAccountKey] { keys.filter { $0.status == "active" } }
+    public var revokedKeys: [OpenCodeAccountKey] { keys.filter { $0.status == "revoked" } }
+}
+
 public enum OpenCodeAPIError: Error, LocalizedError {
     case invalidResponse
     case unauthorized
@@ -269,11 +290,40 @@ public struct OpenCodeAPIClient {
             body: Data("{}".utf8))
     }
 
+    public func serviceAccountSnapshot(
+        managementToken: String
+    ) async throws -> OpenCodeServiceAccountSnapshot {
+        let validation = try await validateManagementKey(managementToken)
+        guard let serviceAccountId = validation.serviceAccountId else {
+            throw OpenCodeAPIError.invalidResponse
+        }
+        let url = baseURL.appendingPathComponent(
+            "console/api/service-accounts/\(serviceAccountId)")
+        let data = try await sendPrivateJSON(
+            url: url,
+            method: "GET",
+            managementToken: managementToken,
+            workspaceId: validation.workspaceId,
+            body: nil)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response: ServiceAccountResponse
+        do {
+            response = try decoder.decode(ServiceAccountResponse.self, from: data)
+        } catch {
+            throw OpenCodeAPIError.invalidResponse
+        }
+        return OpenCodeServiceAccountSnapshot(
+            accountId: response.account.id,
+            accountName: response.account.name,
+            keys: response.keys)
+    }
+
     private func sendPrivateJSON(url: URL,
                                  method: String,
                                  managementToken: String,
                                  workspaceId: String,
-                                 body: Data) async throws -> Data {
+                                 body: Data?) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = 30
@@ -281,9 +331,11 @@ public struct OpenCodeAPIClient {
         request.setValue(workspaceId, forHTTPHeaderField: "x-org-id")
         request.setValue("https://opencode.ai", forHTTPHeaderField: "Origin")
         request.setValue("https://opencode.ai/console/", forHTTPHeaderField: "Referer")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+        }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = body
 
         let data: Data
         let response: URLResponse
@@ -330,6 +382,16 @@ public struct OpenCodeConsoleProbe: Encodable {
     public let errorHint: String?
     public let allow: String?
 
+}
+
+private struct ServiceAccountResponse: Decodable {
+    let account: Account
+    let keys: [OpenCodeAccountKey]
+
+    struct Account: Decodable {
+        let id: String
+        let name: String
+    }
 }
 
 private struct IssueKeyBody: Encodable {

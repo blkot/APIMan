@@ -259,3 +259,54 @@ final class IssuedCredentialStoreTests: XCTestCase {
         XCTAssertTrue(store.all().isEmpty)
     }
 }
+
+extension OpenCodeAPITests {
+    func testServiceAccountSnapshot() async throws {
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/console/api/v2/me" {
+                return (self.response(200), self.meJSON())
+            }
+            if request.url?.path == "/console/api/service-accounts/svcacct_123" {
+                let json = """
+                {
+                  "account": {"id": "svcacct_123", "name": "APIMan"},
+                  "keys": [
+                    {
+                      "id": "sk_active",
+                      "name": "NBT",
+                      "permissions": "restricted",
+                      "scopes": ["models:read", "models:request"],
+                      "tokenHint": "oc_sk_abc...",
+                      "status": "active",
+                      "expiresAt": null,
+                      "lastUsedAt": "2026-12-14T10:55:56.000Z",
+                      "createdAt": "2026-12-14T10:51:28.000Z"
+                    },
+                    {
+                      "id": "sk_revoked",
+                      "name": "Old",
+                      "permissions": "restricted",
+                      "scopes": ["models:read"],
+                      "tokenHint": "oc_sk_def...",
+                      "status": "revoked",
+                      "expiresAt": "2026-12-15T11:09:08.000Z",
+                      "lastUsedAt": null,
+                      "createdAt": "2026-12-14T11:09:08.000Z"
+                    }
+                  ]
+                }
+                """
+                return (self.response(200), Data(json.utf8))
+            }
+            XCTFail("unexpected path: \(request.url?.path ?? "nil")")
+            return (self.response(500), Data())
+        }
+
+        let snapshot = try await makeClient().serviceAccountSnapshot(
+            managementToken: "oc_sk_test")
+        XCTAssertEqual(snapshot.accountName, "APIMan")
+        XCTAssertEqual(snapshot.keys.count, 2)
+        XCTAssertEqual(snapshot.activeKeys.map(\.id), ["sk_active"])
+        XCTAssertEqual(snapshot.revokedKeys.map(\.id), ["sk_revoked"])
+    }
+}
