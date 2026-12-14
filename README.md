@@ -1,11 +1,20 @@
-# APIMan
+<p align="center">
+  <img src="macos/Resources/AppIcon-1024.png" width="128" height="128" alt="APIMan app icon">
+</p>
 
-> 端到端加密的 API Key 保险箱：后端只保存密文，macOS 与 Web 在本地解密；第三方应用可通过 Touch ID / macOS 密码控制的本地 Broker 按需取用。
+<h1 align="center">APIMan</h1>
 
-[![CI](https://github.com/blkot/APIMan/actions/workflows/ci.yml/badge.svg)](https://github.com/blkot/APIMan/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/blkot/APIMan?display_name=tag&sort=semver)](https://github.com/blkot/APIMan/releases)
-![Go](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)
-![macOS](https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white)
+<p align="center">
+  <strong>端到端加密的 API Key 保险箱</strong><br>
+  后端只保存密文，macOS 与 Web 在本地解密；第三方应用可通过 Touch ID / macOS 密码控制的本地 Broker 按需取用。
+</p>
+
+<p align="center">
+  <a href="https://github.com/blkot/APIMan/actions/workflows/ci.yml"><img src="https://github.com/blkot/APIMan/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/blkot/APIMan/releases"><img src="https://img.shields.io/github/v/release/blkot/APIMan?display_name=tag&sort=semver" alt="Release"></a>
+  <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
+  <img src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white" alt="macOS">
+</p>
 
 APIMan 把散落在各处的 API Key 集中到一个小型保险箱中，同时保持一个核心原则：
 
