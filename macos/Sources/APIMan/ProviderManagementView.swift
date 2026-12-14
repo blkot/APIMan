@@ -10,6 +10,13 @@ struct ProviderManagementTab: View {
     @State private var statusIsError = false
     @State private var working = false
     @State private var revision = 0
+    @State private var selectedIssuer: VaultItem?
+    @State private var showIssueSheet = false
+
+    private var issuedRecords: [IssuedCredentialRecord] {
+        _ = revision
+        return vault.issuedCredentials.all()
+    }
 
     private var issuerItems: [VaultItem] {
         _ = revision
@@ -94,16 +101,84 @@ struct ProviderManagementTab: View {
                                     .foregroundStyle(.orange)
                             }
                             Spacer()
+                            Button("签发 Key") {
+                                selectedIssuer = item
+                                showIssueSheet = true
+                            }
+                            .buttonStyle(.borderedProminent)
                             Button("删除", role: .destructive) {
                                 Task {
                                     await vault.delete(item)
                                     revision += 1
                                 }
                             }
+                            .disabled(issuedRecords.contains {
+                                $0.parentIssuerEntryId == item.id && $0.revokedAt == nil
+                            })
                         }
                     }
                 }
                 .listStyle(.inset)
+            }
+
+            Divider()
+
+            Text("已签发凭据")
+                .font(.headline)
+            if issuedRecords.isEmpty {
+                Text("暂无由 APIMan 自动签发的凭据")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                List {
+                    ForEach(issuedRecords) { record in
+                        HStack(alignment: .top) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(record.name)
+                                    .font(.headline)
+                                Text("provider key: \(record.providerKeyId)")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                Text("scopes: \(record.scopes.joined(separator: ", "))")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                if let expires = record.expiresAt {
+                                    Text("expires: \(expires)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                if record.revokedAt != nil {
+                                    Text("已撤销")
+                                        .font(.caption2)
+                                        .foregroundStyle(.red)
+                                }
+                            }
+                            Spacer()
+                            if record.revokedAt == nil {
+                                Button("撤销") {
+                                    Task {
+                                        do {
+                                            try await vault.revokeOpenCodeCredential(record)
+                                        } catch {
+                                            statusMessage = error.localizedDescription
+                                            statusIsError = true
+                                        }
+                                        revision += 1
+                                    }
+                                }
+                                .tint(.red)
+                            }
+                        }
+                    }
+                }
+                .listStyle(.inset)
+                .frame(minHeight: 120)
+            }
+        }
+        .sheet(isPresented: $showIssueSheet, onDismiss: { revision += 1 }) {
+            if let issuer = selectedIssuer {
+                IssueOpenCodeKeyView(issuer: issuer)
+                    .environmentObject(vault)
             }
         }
     }
@@ -155,6 +230,130 @@ struct ProviderManagementTab: View {
             } catch {
                 statusMessage = error.localizedDescription
                 statusIsError = true
+            }
+            working = false
+        }
+    }
+}
+
+
+private struct IssueOpenCodeKeyView: View {
+    let issuer: VaultItem
+    @EnvironmentObject var vault: VaultModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var name = ""
+    @State private var modelsRead = true
+    @State private var modelsRequest = true
+    @State private var usageRead = false
+    @State private var expiryDays = 30
+    @State private var selectedProfileId: String?
+    @State private var env = "NBT_LLM_OPENCODE"
+    @State private var working = false
+    @State private var errorMessage: String?
+    @State private var successMessage: String?
+
+    private var scopes: [String] {
+        var values: [String] = []
+        if modelsRead { values.append("models:read") }
+        if modelsRequest { values.append("models:request") }
+        if usageRead { values.append("usage:read") }
+        return values
+    }
+
+    private var canIssue: Bool {
+        !working && !name.trimmingCharacters(in: .whitespaces).isEmpty &&
+        !scopes.isEmpty &&
+        (selectedProfileId == nil || !env.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("签发 OpenCode API Key")
+                .font(.headline)
+            Text("使用 \(issuer.label.isEmpty ? issuer.platform : issuer.label) 签发。Key 明文只写入 APIMan 加密保险箱，不会显示在界面。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            TextField("Key 名称，例如 NBT-Production", text: $name)
+                .textFieldStyle(.roundedBorder)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Models: Read", isOn: $modelsRead)
+                Toggle("Models: Request", isOn: $modelsRequest)
+                Toggle("Usage: Read（可选）", isOn: $usageRead)
+            }
+            .toggleStyle(.checkbox)
+
+            Picker("有效期", selection: $expiryDays) {
+                Text("1 天").tag(1)
+                Text("7 天").tag(7)
+                Text("30 天").tag(30)
+                Text("90 天").tag(90)
+                Text("365 天").tag(365)
+            }
+
+            Picker("绑定 Profile", selection: $selectedProfileId) {
+                Text("不绑定").tag(Optional<String>.none)
+                ForEach(vault.broker.profiles) { profile in
+                    Text(profile.name).tag(Optional(profile.id))
+                }
+            }
+
+            if selectedProfileId != nil {
+                TextField("环境变量名，例如 NBT_LLM_OPENCODE", text: $env)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.body, design: .monospaced))
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+            if let successMessage {
+                Text(successMessage)
+                    .font(.caption)
+                    .foregroundStyle(.green)
+            }
+
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }
+                Button(working ? "签发中…" : "Touch ID 签发") {
+                    issue()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!canIssue)
+            }
+        }
+        .padding(16)
+        .frame(width: 500)
+    }
+
+    private func issue() {
+        working = true
+        errorMessage = nil
+        successMessage = nil
+        let expiry = Calendar.current.date(byAdding: .day, value: expiryDays, to: Date()) ?? Date()
+        let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        Task {
+            do {
+                let result = try await vault.issueOpenCodeKey(
+                    parentIssuer: issuer,
+                    name: trimmedName,
+                    scopes: scopes,
+                    expiresAt: expiry,
+                    profileId: selectedProfileId,
+                    env: selectedProfileId == nil ? nil : env.trimmingCharacters(in: .whitespaces))
+                var message = "已签发并保存：\(result.issued.providerKeyId)"
+                if let bindingError = result.profileBindingError {
+                    message += "；Profile 绑定失败：\(bindingError)"
+                }
+                successMessage = message
+                errorMessage = nil
+            } catch {
+                errorMessage = error.localizedDescription
             }
             working = false
         }

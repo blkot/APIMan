@@ -20,6 +20,25 @@ public struct OpenCodeValidation {
     }
 }
 
+public struct OpenCodeIssuedKey {
+    public let providerKeyId: String
+    public let name: String
+    public let permissions: String
+    public let scopes: [String]
+    public let expiresAt: String?
+    public let token: String
+
+    public init(providerKeyId: String, name: String, permissions: String,
+                scopes: [String], expiresAt: String?, token: String) {
+        self.providerKeyId = providerKeyId
+        self.name = name
+        self.permissions = permissions
+        self.scopes = scopes
+        self.expiresAt = expiresAt
+        self.token = token
+    }
+}
+
 public enum OpenCodeAPIError: Error, LocalizedError {
     case invalidResponse
     case unauthorized
@@ -81,7 +100,9 @@ public struct OpenCodeAPIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            throw OpenCodeAPIError.invalidResponse
+            throw OpenCodeAPIError.apiError(
+                status: 0, code: "transport_error",
+                message: error.localizedDescription, hint: nil)
         }
         guard let http = response as? HTTPURLResponse else {
             throw OpenCodeAPIError.invalidResponse
@@ -190,6 +211,112 @@ public struct OpenCodeAPIClient {
         return ("other", nil)
     }
 
+
+    public func issueKey(managementToken: String,
+                         name: String,
+                         scopes: [String],
+                         expiresAt: String) async throws -> OpenCodeIssuedKey {
+        let validation = try await validateManagementKey(managementToken)
+        guard validation.canIssueKeys else {
+            throw OpenCodeAPIError.missingScope("keys:write")
+        }
+        guard let serviceAccountId = validation.serviceAccountId else {
+            throw OpenCodeAPIError.invalidResponse
+        }
+        let url = baseURL.appendingPathComponent(
+            "console/api/service-accounts/\(serviceAccountId)/keys")
+        let body = IssueKeyBody(
+            name: name,
+            permissions: "restricted",
+            scopes: scopes,
+            expiresAt: expiresAt)
+        let data = try await sendPrivateJSON(
+            url: url,
+            method: "POST",
+            managementToken: managementToken,
+            workspaceId: validation.workspaceId,
+            body: try JSONEncoder().encode(body))
+
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response: IssueKeyResponse
+        do {
+            response = try decoder.decode(IssueKeyResponse.self, from: data)
+        } catch {
+            throw OpenCodeAPIError.invalidResponse
+        }
+        return OpenCodeIssuedKey(
+            providerKeyId: response.key.id,
+            name: response.key.name,
+            permissions: response.key.permissions,
+            scopes: response.key.scopes,
+            expiresAt: response.key.expiresAt,
+            token: response.token)
+    }
+
+    public func revokeKey(managementToken: String, providerKeyId: String) async throws {
+        let validation = try await validateManagementKey(managementToken)
+        guard validation.canIssueKeys else {
+            throw OpenCodeAPIError.missingScope("keys:write")
+        }
+        let url = baseURL.appendingPathComponent(
+            "console/api/service-accounts/keys/\(providerKeyId)/revoke")
+        _ = try await sendPrivateJSON(
+            url: url,
+            method: "POST",
+            managementToken: managementToken,
+            workspaceId: validation.workspaceId,
+            body: Data("{}".utf8))
+    }
+
+    private func sendPrivateJSON(url: URL,
+                                 method: String,
+                                 managementToken: String,
+                                 workspaceId: String,
+                                 body: Data) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(managementToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(workspaceId, forHTTPHeaderField: "x-org-id")
+        request.setValue("https://opencode.ai", forHTTPHeaderField: "Origin")
+        request.setValue("https://opencode.ai/console/", forHTTPHeaderField: "Referer")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.httpBody = body
+
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw OpenCodeAPIError.apiError(
+                status: 0, code: "transport_error",
+                message: error.localizedDescription, hint: nil)
+        }
+        guard let http = response as? HTTPURLResponse else {
+            throw OpenCodeAPIError.invalidResponse
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            if http.statusCode == 401 { throw OpenCodeAPIError.unauthorized }
+            let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data)
+            let privateError = try? JSONDecoder().decode(PrivateErrorEnvelope.self, from: data)
+            let message = envelope?.error.message
+                ?? privateError?._tag
+                ?? String(data: data, encoding: .utf8)
+                ?? "HTTP \(http.statusCode)"
+            if http.statusCode == 403 {
+                throw OpenCodeAPIError.forbidden(message)
+            }
+            throw OpenCodeAPIError.apiError(
+                status: http.statusCode,
+                code: envelope?.error.code ?? privateError?._tag,
+                message: message,
+                hint: envelope?.error.hint)
+        }
+        return data
+    }
+
 }
 
 public struct OpenCodeConsoleProbe: Encodable {
@@ -203,6 +330,30 @@ public struct OpenCodeConsoleProbe: Encodable {
     public let errorHint: String?
     public let allow: String?
 
+}
+
+private struct IssueKeyBody: Encodable {
+    let name: String
+    let permissions: String
+    let scopes: [String]
+    let expiresAt: String
+}
+
+private struct IssueKeyResponse: Decodable {
+    let key: Key
+    let token: String
+
+    struct Key: Decodable {
+        let id: String
+        let name: String
+        let permissions: String
+        let scopes: [String]
+        let expiresAt: String?
+    }
+}
+
+private struct PrivateErrorEnvelope: Decodable {
+    let _tag: String
 }
 
 private struct APIErrorEnvelope: Decodable {

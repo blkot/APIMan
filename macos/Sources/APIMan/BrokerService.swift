@@ -79,6 +79,16 @@ final class BrokerService {
         profileStore.delete(id: id)
     }
 
+    @discardableResult
+    func addBinding(profileId: String, entryId: String, env: String) throws -> SecretProfile? {
+        guard var profile = profileStore.profile(id: profileId) else { return nil }
+        guard !profile.bindings.contains(where: { $0.env == env }) else {
+            throw ProfileError.duplicateEnvironmentName(env)
+        }
+        profile.bindings.append(ProfileBinding(entryId: entryId, env: env, required: true))
+        return try profileStore.upsert(profile)
+    }
+
     func updateScopes(clientId: String, scopes: [BrokerScope]) {
         permissions.updateScopes(clientId: clientId, scopes: scopes)
     }

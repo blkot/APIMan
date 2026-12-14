@@ -170,3 +170,92 @@ extension OpenCodeAPITests {
         XCTAssertEqual(output.probes.first?.responseKind, "object")
     }
 }
+
+extension OpenCodeAPITests {
+    private func meJSON(scopes: [String] = ["models:request", "keys:write"]) -> Data {
+        let scopeJSON = scopes.map { "\"\($0)\"" }.joined(separator: ",")
+        return Data("""
+        {
+          "workspace": {"id": "wrk_123", "name": "Test Workspace"},
+          "credential": {
+            "kind": "service_key",
+            "service_account": {"id": "svcacct_123", "name": "APIMan"},
+            "key_id": "key_123",
+            "key_prefix": "oc_sk_abcdef123456",
+            "expires_at": null
+          },
+          "effective_role": "admin",
+          "permissions": "restricted",
+          "scopes": [\(scopeJSON)],
+          "links": {}
+        }
+        """.utf8)
+    }
+
+    func testCreateAndRevokeKeyContract() async throws {
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/console/api/v2/me" {
+                return (self.response(200), self.meJSON())
+            }
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://opencode.ai")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-org-id"), "wrk_123")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer oc_sk_test")
+            if request.url?.path == "/console/api/service-accounts/svcacct_123/keys" {
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
+                let json = """
+                {
+                  "key": {
+                    "id": "sk_child",
+                    "name": "NBT-Production",
+                    "permissions": "restricted",
+                    "scopes": ["models:read", "models:request"],
+                    "expiresAt": "2026-12-15T11:09:08.000Z"
+                  },
+                  "token": "oc_sk_child_token"
+                }
+                """
+                return (self.response(200), Data(json.utf8))
+            }
+            if request.url?.path == "/console/api/service-accounts/keys/sk_child/revoke" {
+                XCTAssertEqual(request.httpMethod, "POST")
+                return (self.response(200), Data("{\"ok\":true}".utf8))
+            }
+            XCTFail("unexpected request path: \(request.url?.path ?? "nil")")
+            return (self.response(500), Data())
+        }
+
+        let client = makeClient()
+        let issued = try await client.issueKey(
+            managementToken: "oc_sk_test",
+            name: "NBT-Production",
+            scopes: ["models:read", "models:request"],
+            expiresAt: "2026-12-15T11:09:07.627Z")
+        XCTAssertEqual(issued.providerKeyId, "sk_child")
+        XCTAssertEqual(issued.token, "oc_sk_child_token")
+        XCTAssertEqual(issued.scopes, ["models:read", "models:request"])
+
+        try await client.revokeKey(managementToken: "oc_sk_test", providerKeyId: "sk_child")
+    }
+}
+
+final class IssuedCredentialStoreTests: XCTestCase {
+    func testIssuedCredentialStoreLifecycle() {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("apiman-issued-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = IssuedCredentialStore(fileURL: url)
+        let record = IssuedCredentialRecord(
+            id: "entry-1", provider: "opencode",
+            parentIssuerEntryId: "issuer-1", providerKeyId: "sk_child",
+            name: "NBT-Production", scopes: ["models:read"],
+            expiresAt: "2026-12-15T11:09:08.000Z")
+        store.upsert(record)
+        XCTAssertEqual(store.all().count, 1)
+        XCTAssertEqual(store.record(id: "entry-1")?.providerKeyId, "sk_child")
+        store.markRevoked(id: "entry-1")
+        XCTAssertNotNil(store.record(id: "entry-1")?.revokedAt)
+        store.remove(id: "entry-1")
+        XCTAssertTrue(store.all().isEmpty)
+    }
+}

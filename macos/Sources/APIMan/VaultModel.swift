@@ -45,6 +45,7 @@ final class VaultModel: ObservableObject {
     private let serverCredentials = ServerCredentialStore()
     private let defaults = UserDefaults.standard
     private let permissions = PermissionStore()
+    let issuedCredentials = IssuedCredentialStore()
     lazy var broker = BrokerService(provider: self, permissions: permissions)
 
     private enum DefaultsKey {
@@ -486,6 +487,104 @@ final class VaultModel: ObservableObject {
         return VaultItem(id: created.id, platform: created.platform,
                          label: created.label, note: created.note,
                          plaintext: nil, kind: created.credentialKind)
+    }
+
+    struct IssuedOpenCodeResult {
+        let item: VaultItem
+        let issued: OpenCodeIssuedKey
+        let record: IssuedCredentialRecord
+        let profileBindingError: String?
+    }
+
+    /// Mints a child OpenCode key using a validated issuer credential and
+    /// stores the one-time plaintext token encrypted in the vault. One user
+    /// presence prompt covers both decrypting the parent and encrypting the
+    /// child.
+    func issueOpenCodeKey(parentIssuer: VaultItem,
+                          name: String,
+                          scopes: [String],
+                          expiresAt: Date,
+                          profileId: String?,
+                          env: String?) async throws -> IssuedOpenCodeResult {
+        let reason = "签发 OpenCode 子 Key：\(name)"
+        let context = try await UserPresenceAuthenticator.authenticate(reason: reason)
+        guard let vaultKey = crypto.loadVaultKey(reason: reason, context: context),
+              let issuerEntry = rawEntries.first(where: { $0.id == parentIssuer.id }),
+              issuerEntry.credentialKind == .issuer,
+              let managementToken = crypto.decrypt(issuerEntry.cipher, using: vaultKey) else {
+            throw VaultError.issuerNotReleasable
+        }
+
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let expiry = formatter.string(from: expiresAt)
+        let issued = try await OpenCodeAPIClient().issueKey(
+            managementToken: managementToken,
+            name: name,
+            scopes: scopes,
+            expiresAt: expiry)
+
+        let cipher = try crypto.encrypt(issued.token, using: vaultKey)
+        let note = """
+        由 APIMan 自动签发
+        provider=opencode
+        providerKeyId=\(issued.providerKeyId)
+        scopes=\(issued.scopes.joined(separator: ","))
+        expiresAt=\(issued.expiresAt ?? expiry)
+        """
+        let created = try await APIClient(config: serverConfig).createKey(
+            CreateKeyRequest(platform: "OpenCode", label: name, note: note,
+                             cipher: cipher, kind: .secret))
+        rawEntries.append(created)
+        applyMetadata(entries: rawEntries)
+
+        let record = IssuedCredentialRecord(
+            id: created.id,
+            provider: "opencode",
+            parentIssuerEntryId: parentIssuer.id,
+            providerKeyId: issued.providerKeyId,
+            name: name,
+            scopes: issued.scopes,
+            expiresAt: issued.expiresAt ?? expiry)
+        issuedCredentials.upsert(record)
+
+        var bindingError: String?
+        if let profileId, let env, !env.isEmpty {
+            do {
+                _ = try broker.addBinding(profileId: profileId, entryId: created.id, env: env)
+            } catch {
+                bindingError = error.localizedDescription
+            }
+        }
+
+        let item = VaultItem(id: created.id, platform: created.platform,
+                             label: created.label, note: created.note,
+                             plaintext: nil, kind: .secret)
+        AppLog.info("issued OpenCode key: entry=\(created.id) providerKey=\(issued.providerKeyId)")
+        return IssuedOpenCodeResult(item: item, issued: issued, record: record,
+                                    profileBindingError: bindingError)
+    }
+
+    func revokeOpenCodeCredential(_ record: IssuedCredentialRecord) async throws {
+        guard record.provider == "opencode",
+              let issuerEntry = rawEntries.first(where: { $0.id == record.parentIssuerEntryId }),
+              issuerEntry.credentialKind == .issuer else {
+            throw VaultError.issuerNotReleasable
+        }
+        let reason = "撤销 OpenCode 子 Key：\(record.name)"
+        let context = try await UserPresenceAuthenticator.authenticate(reason: reason)
+        guard let vaultKey = crypto.loadVaultKey(reason: reason, context: context),
+              let managementToken = crypto.decrypt(issuerEntry.cipher, using: vaultKey) else {
+            throw VaultError.issuerNotReleasable
+        }
+        try await OpenCodeAPIClient().revokeKey(
+            managementToken: managementToken,
+            providerKeyId: record.providerKeyId)
+        try await APIClient(config: serverConfig).deleteKey(id: record.id)
+        rawEntries.removeAll { $0.id == record.id }
+        applyMetadata(entries: rawEntries)
+        issuedCredentials.markRevoked(id: record.id)
+        AppLog.info("revoked OpenCode key: entry=\(record.id) providerKey=\(record.providerKeyId)")
     }
 
     // MARK: - Settings persistence

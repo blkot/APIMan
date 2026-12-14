@@ -255,7 +255,63 @@ unset OPENCODE_MANAGEMENT_KEY
 
 ---
 
-## 7. 安全边界
+## 7. Bearer 管理 Key 实测结果（2026-12-14）
+
+只读探测：
+
+- `GET /console/api/service-accounts/{id}/keys` → `404`
+- `OPTIONS` → `204`
+
+使用错误 `Content-Type: text/plain` 的受控 POST：
+
+- 返回 `415 Unsupported content-type`
+- 说明请求已通过路由/认证层，只被请求体类型拒绝
+
+随后使用**真实 JSON** 和 Bearer 管理 Key 创建了 10 分钟临时 Key：
+
+- HTTP `200`
+- 响应包含 `key.id`、`token`、scopes、expiresAt
+- 没有使用浏览器 Cookie
+
+撤销实测：
+
+```http
+POST /console/api/service-accounts/keys/{providerKeyId}/revoke
+Authorization: Bearer <management-key>
+x-org-id: <workspace-id>
+Origin: https://opencode.ai
+Referer: https://opencode.ai/console/
+Content-Type: application/json
+```
+
+响应：
+
+```json
+{"ok": true}
+```
+
+结论：
+
+> Service Account Custom Key 的 `keys:write` 权限可以通过 Bearer 认证调用
+> Console 私有 key endpoint。该接口仍未出现在公开 OpenAPI 中，因此实现必须标记为实验性，
+> 并用 mock + 短有效期真实 Key 做回归。
+
+### 本分支新增能力
+
+「供应商管理」页面现在支持：
+
+- 验证并保存 OpenCode 管理凭据为不可释放的 `issuer`；
+- 使用已保存的管理凭据签发 OpenCode 子 Key；
+- 选择 scopes 和有效期；
+- 子 Key 一次性明文直接加密写入 APIMan 保险箱；
+- 保存 `providerKeyId`、scopes、expiresAt 生命周期元数据；
+- 可选自动绑定到 Profile 和环境变量；
+- 发起真实撤销，成功后清理本地条目；
+- 撤销前必须 Touch ID / macOS 密码。
+
+---
+
+## 8. 安全边界
 
 - 管理 Key 是高风险凭据，可以管理同一 Service Account 下的子 Key；
 - 它被标记为 `issuer`，Broker 不会释放；

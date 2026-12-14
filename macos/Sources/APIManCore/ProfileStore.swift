@@ -57,6 +57,11 @@ public final class ProfileStore {
         }
     }
 
+    public func profile(id: String) -> SecretProfile? {
+        lock.lock(); defer { lock.unlock() }
+        return profiles.first { $0.id == id }
+    }
+
     @discardableResult
     public func upsert(_ profile: SecretProfile) throws -> SecretProfile {
         try ProfileValidation.validate(profile)
