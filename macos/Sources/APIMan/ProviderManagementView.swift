@@ -11,7 +11,6 @@ struct ProviderManagementTab: View {
     @State private var working = false
     @State private var revision = 0
     @State private var selectedIssuer: VaultItem?
-    @State private var showIssueSheet = false
     @State private var remoteSnapshots: [String: OpenCodeServiceAccountSnapshot] = [:]
     @State private var checkingIssuerID: String?
 
@@ -75,7 +74,7 @@ struct ProviderManagementTab: View {
                 .padding(8)
             }
 
-            Text("当前原型只调用官方公开的 GET /api/v2/me 做权限校验，并保存管理凭据。创建/撤销子 Key 的 HTTP 契约尚未公开，因此不会猜测接口或自动签发。")
+            Text("管理凭据只用于 APIMan 内部签发/撤销，不会通过 Broker、Profile 或 apiman exec 释放。当前自动签发使用 OpenCode Console 的未公开接口，属于实验功能。")
                 .font(.caption)
                 .foregroundStyle(.orange)
 
@@ -127,7 +126,6 @@ struct ProviderManagementTab: View {
                             .disabled(checkingIssuerID != nil)
                             Button("签发 Key") {
                                 selectedIssuer = item
-                                showIssueSheet = true
                             }
                             .buttonStyle(.borderedProminent)
                             Button("删除", role: .destructive) {
@@ -199,11 +197,9 @@ struct ProviderManagementTab: View {
                 .frame(minHeight: 120)
             }
         }
-        .sheet(isPresented: $showIssueSheet, onDismiss: { revision += 1 }) {
-            if let issuer = selectedIssuer {
-                IssueOpenCodeKeyView(issuer: issuer)
-                    .environmentObject(vault)
-            }
+        .sheet(item: $selectedIssuer, onDismiss: { revision += 1 }) { issuer in
+            IssueOpenCodeKeyView(issuer: issuer)
+                .environmentObject(vault)
         }
     }
 
@@ -361,6 +357,7 @@ private struct IssueOpenCodeKeyView: View {
         successMessage = nil
         let expiry = Calendar.current.date(byAdding: .day, value: expiryDays, to: Date()) ?? Date()
         let trimmedName = name.trimmingCharacters(in: .whitespaces)
+        AppLog.info("requested OpenCode issue: issuer=\(issuer.id) scopes=\(scopes.joined(separator: ","))")
         Task {
             do {
                 let result = try await vault.issueOpenCodeKey(
@@ -376,8 +373,10 @@ private struct IssueOpenCodeKeyView: View {
                 }
                 successMessage = message
                 errorMessage = nil
+                AppLog.info("OpenCode issue succeeded: providerKey=\(result.issued.providerKeyId)")
             } catch {
                 errorMessage = error.localizedDescription
+                AppLog.error("OpenCode issue failed: \(error.localizedDescription)")
             }
             working = false
         }
