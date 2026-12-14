@@ -221,8 +221,27 @@ final class CryptoStore {
             return
         }
 
-        // If a protected item cannot be created (for example in a CI runner
-        // without a GUI keychain), fall back only when protection is disabled.
+        // Ad-hoc and unsigned local builds do not have the entitlement required
+        // for SecAccessControl items. Keep the app usable in that case, but fall
+        // back to a normal Keychain item. The app still requires LAContext before
+        // every sensitive key access; only the Keychain-level defense-in-depth
+        // is unavailable until the app is signed with a provisioning identity.
+        if protectWithUserPresence && status == errSecMissingEntitlement {
+            NSLog("APIMan: SecAccessControl unavailable (errSecMissingEntitlement); using ad-hoc Keychain fallback")
+            var fallback = query
+            fallback.removeValue(forKey: kSecAttrAccessControl as String)
+            fallback[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            SecItemDelete(protectedQuery as CFDictionary)
+            let fallbackStatus = SecItemAdd(fallback as CFDictionary, nil)
+            guard fallbackStatus == errSecSuccess else {
+                throw VaultError.keychainUnavailable(fallbackStatus)
+            }
+            deleteLegacyItem()
+            return
+        }
+
+        // If a protected item cannot be created and fallback does not apply,
+        // report the original status.
         guard !protectWithUserPresence else {
             throw VaultError.keychainUnavailable(status)
         }

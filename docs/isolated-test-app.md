@@ -108,6 +108,21 @@ open -n dist-test/APIManTest.app
 
 > 测试 App 使用独立 Keychain service，不会读取生产 APIMan 的 vault key。
 
+### Ad-hoc 签名的 Keychain 限制
+
+当前测试 App 使用 ad-hoc 签名，没有 `SecAccessControl` 所需 entitlement。macOS 会对
+带 `.userPresence` 的 Keychain item 返回：
+
+```text
+errSecMissingEntitlement (-34018)
+```
+
+测试 App 和 ad-hoc 本地构建会自动回退到普通 Keychain item；**Touch ID / 密码仍由
+APIMan 每次敏感操作前的 `LAContext` 校验**，但 Keychain 层的第二道保护只在正式
+Developer ID / 带 provisioning entitlement 的签名构建中生效。
+
+正式发布必须使用稳定签名，不能把 ad-hoc fallback 当作生产安全保证。
+
 ---
 
 ## 4. 测试 OpenCode 管理凭据
