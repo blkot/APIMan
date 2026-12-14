@@ -12,9 +12,7 @@ public enum BrokerProtocol {
     public static let socketFileName = "apiman-broker.sock"
 
     public static var applicationSupportDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory,
-                                            in: .userDomainMask)[0]
-        return base.appendingPathComponent("APIMan", isDirectory: true)
+        AppEnvironment.applicationSupportDirectory
     }
 
     public static var socketURL: URL {

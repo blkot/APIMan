@@ -1,3 +1,4 @@
+import APIManCore
 import Foundation
 import Security
 
@@ -5,7 +6,7 @@ import Security
 /// is needed while the menu-bar app/broker runs in the background, so it is
 /// device-only and available after first unlock, but not user-presence-gated.
 final class ServerCredentialStore {
-    private let service = "com.wangshenhao.APIMan.server"
+    private let service = "com.wangshenhao.APIMan.server" + AppEnvironment.keychainServiceSuffix
     private let account = "api-token"
 
     func loadToken() -> String? {

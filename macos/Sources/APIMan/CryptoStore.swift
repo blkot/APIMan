@@ -1,4 +1,5 @@
 import CryptoKit
+import APIManCore
 import Foundation
 @preconcurrency import LocalAuthentication
 import Security
@@ -48,9 +49,9 @@ struct ExportEnvelope {
 /// unlock without re-typing the password while the server never holds any key
 /// material.
 final class CryptoStore {
-    private let service = "com.wangshenhao.APIMan"
+    private let service = "com.wangshenhao.APIMan" + AppEnvironment.keychainServiceSuffix
     private let account = "vault-key"
-    private let protectedService = "com.wangshenhao.APIMan.broker"
+    private let protectedService = "com.wangshenhao.APIMan.broker" + AppEnvironment.keychainServiceSuffix
     private let protectedAccount = "vault-key-user-presence"
     private let protectWithUserPresence: Bool
 

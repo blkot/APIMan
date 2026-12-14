@@ -103,3 +103,19 @@ final class ProfileStoreTests: XCTestCase {
         XCTAssertEqual(decoded.ttlSeconds, 90)
     }
 }
+
+final class AppEnvironmentTests: XCTestCase {
+    func testProductionBundleIdsShareDefaultNamespace() {
+        XCTAssertEqual(AppEnvironment.namespace(forBundleId: "com.wangshenhao.APIMan"), "")
+        XCTAssertEqual(AppEnvironment.namespace(forBundleId: "com.wangshenhao.APIMan.cli"), "")
+    }
+
+    func testTestBundleGetsIsolatedNamespace() {
+        XCTAssertEqual(
+            AppEnvironment.namespace(forBundleId: "com.wangshenhao.APIMan.test"),
+            "test")
+        XCTAssertEqual(
+            AppEnvironment.namespace(forBundleId: "com.example.OtherApp"),
+            "OtherApp")
+    }
+}

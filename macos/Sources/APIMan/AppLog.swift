@@ -1,3 +1,4 @@
+import APIManCore
 import Foundation
 
 /// Minimal file logger for troubleshooting. Writes to
@@ -15,10 +16,7 @@ enum AppLog {
 
     private static var fileHandle: FileHandle? = {
         let fm = FileManager.default
-        guard let logsDir = fm.urls(for: .libraryDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Logs/APIMan", isDirectory: true) else {
-            return nil
-        }
+        let logsDir = AppEnvironment.logDirectory
         try? fm.createDirectory(at: logsDir, withIntermediateDirectories: true)
         let url = logsDir.appendingPathComponent("apiman.log")
         if !fm.fileExists(atPath: url.path) {
@@ -29,8 +27,7 @@ enum AppLog {
 
     /// Location of the log file, for display/debugging.
     static var logFileURL: URL? {
-        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Logs/APIMan/apiman.log")
+        AppEnvironment.logDirectory.appendingPathComponent("apiman.log")
     }
 
     static func info(_ message: String) {
