@@ -33,17 +33,20 @@ func main() {
 	}
 	useTLS := tlsCert != "" && tlsKey != ""
 
-	// Log to stdout (docker logs) and to a file on the persistent volume so
-	// it survives restarts. LOG_PATH="" disables the file.
-	logPath := envOr("LOG_PATH", "/data/apiman.log")
+	// Log to stdout by default. Docker Compose sets LOG_PATH=/data/apiman.log
+	// explicitly for persistent file logging. A local `go run` should not
+	// require /data to exist; if an explicit file cannot be opened we warn and
+	// continue with stdout rather than failing the whole server.
+	logPath := os.Getenv("LOG_PATH")
 	var logOut io.Writer = os.Stdout
 	if logPath != "" {
 		f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
-			log.Fatalf("open log file %s: %v", logPath, err)
+			log.Printf("warning: cannot open log file %s: %v; continuing with stdout only", logPath, err)
+		} else {
+			defer f.Close()
+			logOut = io.MultiWriter(os.Stdout, f)
 		}
-		defer f.Close()
-		logOut = io.MultiWriter(os.Stdout, f)
 	}
 	log.SetOutput(logOut)
 	log.SetFlags(log.LstdFlags | log.LUTC)

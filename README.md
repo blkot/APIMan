@@ -40,6 +40,15 @@ API_TOKEN=$(openssl rand -hex 32) go run ./cmd/server   # 默认监听 :8080，�
 go test ./...                                            # 跑测试
 ```
 
+本地默认只输出到终端；Docker Compose 会显式设置
+`LOG_PATH=/data/apiman.log`。本地如需文件日志可设置
+`LOG_PATH=/tmp/apiman.log`；显式路径无法打开时服务器会警告并继续使用 stdout。
+
+```bash
+# 可选：本地文件日志
+API_TOKEN=$(openssl rand -hex 32) LOG_PATH=/tmp/apiman.log go run ./cmd/server
+```
+
 ## 部署到 NAS（Docker）
 
 在 NAS 或任何装了 Docker 的机器上：
