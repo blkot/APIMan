@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wangshenhao/apiman/server/internal/store"
+	"github.com/wangshenhao/apiman/server/internal/version"
 	"github.com/wangshenhao/apiman/server/web"
 )
 
@@ -41,6 +42,7 @@ func NewRouter(st *store.Store, token string) http.Handler {
 	auth := newAuthenticator(st, token)
 
 	mux.HandleFunc("GET /api/health", handleHealth)
+	mux.HandleFunc("GET /api/version", handleVersion)
 	mux.HandleFunc("POST /api/keys", auth.require(ScopeKeysWrite, handleCreate(st)))
 	mux.HandleFunc("GET /api/keys", auth.require(ScopeKeysRead, handleList(st)))
 	mux.HandleFunc("GET /api/keys/{id}", auth.require(ScopeKeysRead, handleGet(st)))
@@ -100,7 +102,17 @@ func (r *statusRecorder) WriteHeader(code int) {
 }
 
 func handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":  "ok",
+		"version": version.Version,
+	})
+}
+
+func handleVersion(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"component": version.Component,
+		"version":   version.Version,
+	})
 }
 
 type createRequest struct {

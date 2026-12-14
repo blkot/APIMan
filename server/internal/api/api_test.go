@@ -42,11 +42,30 @@ func doReq(t *testing.T, method, url, token, body string) *http.Response {
 	return resp
 }
 
-func TestHealth(t *testing.T) {
+func TestHealthAndVersion(t *testing.T) {
 	ts := newTestServer(t)
 	resp := doReq(t, "GET", ts.URL+"/api/health", "", "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("health: got %d, want 200", resp.StatusCode)
+	}
+	var health map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		t.Fatalf("decode health: %v", err)
+	}
+	if health["status"] != "ok" || health["version"] == "" {
+		t.Fatalf("unexpected health payload: %+v", health)
+	}
+
+	resp = doReq(t, "GET", ts.URL+"/api/version", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("version: got %d, want 200", resp.StatusCode)
+	}
+	var info map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		t.Fatalf("decode version: %v", err)
+	}
+	if info["component"] != "server" || info["version"] != health["version"] {
+		t.Fatalf("unexpected version payload: %+v", info)
 	}
 }
 
