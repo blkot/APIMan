@@ -10,6 +10,10 @@ permissions:
   contents: read
   packages: write   # push container images to GHCR
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   backend:
     name: Go backend tests
@@ -29,6 +33,9 @@ jobs:
 
   macos:
     name: macOS client tests
+    # macOS runners are optional: enable with repository variable
+    # ENABLE_MACOS_CI=true when the account/plan has macOS minutes available.
+    if: ${{ vars.ENABLE_MACOS_CI == 'true' }}
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
@@ -51,13 +58,22 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/apiman
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,format=long
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
       - uses: docker/build-push-action@v6
         with:
           context: server
           file: server/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: true
-          # Registry names must be lowercase (repo is "APIMan").
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/apiman:latest
-            ghcr.io/${{ github.repository_owner }}/apiman:${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

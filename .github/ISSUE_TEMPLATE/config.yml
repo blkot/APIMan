@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞
+    url: https://github.com/blkot/APIMan/security
+    about: 请通过 Private Vulnerability Reporting 报告安全问题
+  - name: 部署与开发文档
+    url: https://github.com/blkot/APIMan/tree/main/docs
+    about: 先查看部署、开发、Broker 与 Provider 文档

@@ -1,0 +1,24 @@
+name: Feature request
+description: 建议功能或架构改进
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: 安全影响
+      description: 是否改变认证、权限、Keychain、Broker 或外部 Provider 信任边界？
+    validations:
+      required: true
