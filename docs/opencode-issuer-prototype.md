@@ -96,7 +96,21 @@ swift test --disable-sandbox
 
 然后运行构建出的 APIMan.app，或按需先部署本分支后端。
 
-### 4.2 在 OpenCode 创建 Service Account 管理 Key
+### 4.2 管理 Key 必需 scopes
+
+建议的 Custom Service Account Key 至少包含：
+
+```text
+models:read
+models:request
+usage:read（可选）
+service-accounts:read
+keys:write
+```
+
+`service-accounts:read` 用于读取 Service Account 的远端 Key 列表；缺少它时列表/检查远端会返回 `403 Forbidden`。
+
+### 4.3 在 OpenCode 创建 Service Account 管理 Key
 
 在 OpenCode Console：
 
@@ -114,7 +128,7 @@ Settings
 
 不要把这个 Key 用于 NBT 的模型请求，也不要通过聊天或截图发送给任何人。
 
-### 4.3 在 APIMan 中验证
+### 4.4 在 APIMan 中验证
 
 1. 打开 APIMan 主窗口；
 2. 进入「供应商管理」；
@@ -126,7 +140,7 @@ Settings
 
 如果验证成功，管理 Key 会作为 `issuer` 条目保存在加密保险箱中，但不会出现在 Broker 元数据或启动配置里。
 
-### 4.4 需要反馈的信息
+### 4.5 需要反馈的信息
 
 只需要反馈以下脱敏结果：
 
@@ -254,6 +268,32 @@ printf '%s' "$OPENCODE_MANAGEMENT_KEY" | \
   .build/release/APIManCLI provider opencode list --stdin
 unset OPENCODE_MANAGEMENT_KEY
 ```
+
+创建一次性测试 Key（明文只写入 0600 权限的临时文件）：
+
+```bash
+read -s OPENCODE_MANAGEMENT_KEY
+printf '%s' "$OPENCODE_MANAGEMENT_KEY" | \
+  .build/release/APIManCLI provider opencode issue --stdin \
+    --name apiman-cli-test \
+    --scopes models:read,models:request \
+    --expires-in-minutes 10 \
+    --output-token-file /tmp/apiman-opencode-test-token
+unset OPENCODE_MANAGEMENT_KEY
+```
+
+测试后立即撤销：
+
+```bash
+read -s OPENCODE_MANAGEMENT_KEY
+printf '%s' "$OPENCODE_MANAGEMENT_KEY" | \
+  .build/release/APIManCLI provider opencode revoke --stdin \
+    --key-id <providerKeyId>
+unset OPENCODE_MANAGEMENT_KEY
+rm -f /tmp/apiman-opencode-test-token
+```
+
+这些 CLI 命令不连接 APIMan Broker，不读取或修改当前 APIMan.app 的连接配置。
 
 结果解释：
 

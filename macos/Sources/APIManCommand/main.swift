@@ -15,6 +15,9 @@ apiman — 通过本地 APIMan Broker 访问 API Key
   apiman provider opencode check [--json] [--base-url <URL>] --stdin
   apiman provider opencode probe [--json] [--base-url <URL>] --stdin
   apiman provider opencode list [--json] [--base-url <URL>] --stdin
+  apiman provider opencode issue --stdin --name <名称> --output-token-file <路径> \
+      [--scopes models:read,models:request] [--expires-in-minutes 10] [--base-url <URL>] [--json]
+  apiman provider opencode revoke --stdin --key-id <providerKeyId> [--base-url <URL>] [--json]
   apiman create --platform <平台> [--label <标签>] [--note <备注>] --value <key>
   apiman update --id <id> [--platform <平台>] [--label <标签>] [--note <备注>] --value <key>
   apiman delete --id <id>
@@ -394,6 +397,142 @@ private func runOpenCodeList(_ args: [String]) {
     }
 }
 
+private struct OpenCodeRevokeCLIOutput: Encodable {
+    let ok: Bool
+    let providerKeyId: String
+}
+
+private struct OpenCodeIssueCLIOutput: Encodable {
+    let providerKeyId: String
+    let name: String
+    let scopes: [String]
+    let expiresAt: String?
+    let tokenFile: String
+}
+
+private func requireOption(_ name: String, in args: [String]) -> String {
+    guard let value = argumentValue(name, in: args), !value.isEmpty else {
+        fail("缺少参数 \(name)")
+    }
+    return value
+}
+
+private func parseBaseURL(_ args: [String]) -> URL {
+    if let raw = argumentValue("--base-url", in: args) {
+        guard let url = URL(string: raw) else { fail("--base-url 无效") }
+        return url
+    }
+    return URL(string: "https://opencode.ai")!
+}
+
+private func runOpenCodeIssue(_ args: [String]) {
+    guard hasFlag("--stdin", in: args) else {
+        fail("为避免 Key 进入 shell 历史，请使用 --stdin 传入管理 Key")
+    }
+    let managementToken = readSecretFromStandardInput()
+    let name = requireOption("--name", in: args)
+    let outputPath = requireOption("--output-token-file", in: args)
+    let scopeRaw = argumentValue("--scopes", in: args) ?? "models:read,models:request"
+    let scopes = scopeRaw.split(separator: ",").map {
+        $0.trimmingCharacters(in: .whitespacesAndNewlines)
+    }.filter { !$0.isEmpty }
+    guard !scopes.isEmpty else { fail("--scopes 不能为空") }
+    let minutes = argumentValue("--expires-in-minutes", in: args).flatMap(Int.init) ?? 10
+    guard minutes > 0 && minutes <= 525_600 else {
+        fail("--expires-in-minutes 必须在 1–525600 之间")
+    }
+    let expiresAt = ISO8601DateFormatter.apiman.string(
+        from: Date().addingTimeInterval(TimeInterval(minutes * 60)))
+
+    let semaphore = DispatchSemaphore(value: 0)
+    var result: Result<OpenCodeIssuedKey, Error>?
+    Task {
+        do {
+            result = .success(try await OpenCodeAPIClient(baseURL: parseBaseURL(args))
+                .issueKey(managementToken: managementToken, name: name,
+                          scopes: scopes, expiresAt: expiresAt))
+        } catch {
+            result = .failure(error)
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+
+    switch result {
+    case .success(let issued):
+        let url = URL(fileURLWithPath: outputPath)
+        do {
+            try Data((issued.token + "\n").utf8).write(to: url, options: [.atomic])
+            try FileManager.default.setAttributes([.posixPermissions: 0o600],
+                                                  ofItemAtPath: url.path)
+        } catch {
+            fail("Key 已创建，但写入 token 文件失败：\(error.localizedDescription)\nproviderKeyId=\(issued.providerKeyId)")
+        }
+        let output = OpenCodeIssueCLIOutput(
+            providerKeyId: issued.providerKeyId, name: issued.name,
+            scopes: issued.scopes, expiresAt: issued.expiresAt,
+            tokenFile: outputPath)
+        if hasFlag("--json", in: args) {
+            printJSON(output)
+        } else {
+            print("OpenCode child key created")
+            print("providerKeyId: \(issued.providerKeyId)")
+            print("name: \(issued.name)")
+            print("scopes: \(issued.scopes.joined(separator: ", "))")
+            print("expiresAt: \(issued.expiresAt ?? expiresAt)")
+            print("token file: \(outputPath) (mode 0600)")
+            print("请立即使用 provider opencode revoke 撤销测试 Key。")
+        }
+    case .failure(let error):
+        fail(error.localizedDescription)
+    case .none:
+        fail("OpenCode 签发请求未返回结果")
+    }
+}
+
+private func runOpenCodeRevoke(_ args: [String]) {
+    guard hasFlag("--stdin", in: args) else {
+        fail("为避免 Key 进入 shell 历史，请使用 --stdin 传入管理 Key")
+    }
+    let managementToken = readSecretFromStandardInput()
+    let keyId = requireOption("--key-id", in: args)
+
+    let semaphore = DispatchSemaphore(value: 0)
+    var result: Result<Void, Error>?
+    Task {
+        do {
+            try await OpenCodeAPIClient(baseURL: parseBaseURL(args))
+                .revokeKey(managementToken: managementToken, providerKeyId: keyId)
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+
+    switch result {
+    case .success:
+        if hasFlag("--json", in: args) {
+            printJSON(OpenCodeRevokeCLIOutput(ok: true, providerKeyId: keyId))
+        } else {
+            print("OpenCode child key revoked: \(keyId)")
+        }
+    case .failure(let error):
+        fail(error.localizedDescription)
+    case .none:
+        fail("OpenCode 撤销请求未返回结果")
+    }
+}
+
+extension ISO8601DateFormatter {
+    static let apiman: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else {
     print(usage)
@@ -438,8 +577,12 @@ case "provider":
         runOpenCodeProbe(Array(args.dropFirst(3)))
     case "list":
         runOpenCodeList(Array(args.dropFirst(3)))
+    case "issue":
+        runOpenCodeIssue(Array(args.dropFirst(3)))
+    case "revoke":
+        runOpenCodeRevoke(Array(args.dropFirst(3)))
     default:
-        fail("未知 provider opencode 命令；当前支持：check、probe、list")
+        fail("未知 provider opencode 命令；当前支持：check、probe、list、issue、revoke")
     }
 
 case "create":
