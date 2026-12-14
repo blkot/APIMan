@@ -125,6 +125,84 @@ public struct OpenCodeAPIClient {
         }
         return validation
     }
+    /// Safe, read-only discovery probe for the browser Console key endpoint.
+    /// It first resolves workspace/service-account identity via the documented
+    /// /api/v2/me call, then sends only GET and OPTIONS with the management key.
+    /// It never POSTs, so it cannot create a key.
+    public func probeConsoleManagementAccess(
+        token: String
+    ) async throws -> (validation: OpenCodeValidation, probes: [OpenCodeConsoleProbe]) {
+        let validation = try await validateManagementKey(token)
+        guard let serviceAccountId = validation.serviceAccountId else {
+            throw OpenCodeAPIError.invalidResponse
+        }
+        let url = baseURL.appendingPathComponent(
+            "console/api/service-accounts/\(serviceAccountId)/keys")
+        var probes: [OpenCodeConsoleProbe] = []
+        for method in ["GET", "OPTIONS"] {
+            var request = URLRequest(url: url)
+            request.httpMethod = method
+            request.timeoutInterval = 30
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue(validation.workspaceId, forHTTPHeaderField: "x-org-id")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            do {
+                let (data, response) = try await session.data(for: request)
+                let http = response as? HTTPURLResponse
+                let status = http?.statusCode ?? 0
+                let envelope = try? JSONDecoder().decode(APIErrorEnvelope.self, from: data)
+                let shape = jsonShape(data)
+                probes.append(OpenCodeConsoleProbe(
+                    method: method,
+                    status: status,
+                    ok: (200..<300).contains(status),
+                    responseKind: shape.kind,
+                    itemCount: shape.count,
+                    errorCode: envelope?.error.code,
+                    errorMessage: envelope?.error.message,
+                    errorHint: envelope?.error.hint,
+                    allow: http?.value(forHTTPHeaderField: "Allow")))
+            } catch {
+                probes.append(OpenCodeConsoleProbe(
+                    method: method, status: 0, ok: false,
+                    responseKind: nil, itemCount: nil,
+                    errorCode: "transport_error",
+                    errorMessage: error.localizedDescription,
+                    errorHint: nil, allow: nil))
+            }
+        }
+        return (validation, probes)
+    }
+
+    private func jsonShape(_ data: Data) -> (kind: String?, count: Int?) {
+        guard !data.isEmpty,
+              let value = try? JSONSerialization.jsonObject(with: data) else {
+            return (nil, nil)
+        }
+        if let array = value as? [Any] {
+            return ("array", array.count)
+        }
+        if let object = value as? [String: Any] {
+            let count = (object["keys"] as? [Any])?.count
+                ?? (object["data"] as? [Any])?.count
+            return ("object", count)
+        }
+        return ("other", nil)
+    }
+
+}
+
+public struct OpenCodeConsoleProbe: Encodable {
+    public let method: String
+    public let status: Int
+    public let ok: Bool
+    public let responseKind: String?
+    public let itemCount: Int?
+    public let errorCode: String?
+    public let errorMessage: String?
+    public let errorHint: String?
+    public let allow: String?
+
 }
 
 private struct APIErrorEnvelope: Decodable {

@@ -13,6 +13,7 @@ apiman — 通过本地 APIMan Broker 访问 API Key
   apiman exec --profile <名称> [--ttl <秒>] -- <命令> [参数...]
   apiman profiles
   apiman provider opencode check [--json] [--base-url <URL>] --stdin
+  apiman provider opencode probe [--json] [--base-url <URL>] --stdin
   apiman create --platform <平台> [--label <标签>] [--note <备注>] --value <key>
   apiman update --id <id> [--platform <平台>] [--label <标签>] [--note <备注>] --value <key>
   apiman delete --id <id>
@@ -24,6 +25,8 @@ apiman — 通过本地 APIMan Broker 访问 API Key
 说明:
   - provider opencode check 独立调用 OpenCode /api/v2/me，不连接 APIMan Broker，
     不读取保险箱，也不会切换 APIMan App 的服务器配置。
+  - provider opencode probe 额外对 Console 私有 key endpoint 做只读 GET/OPTIONS
+    探测，帮助判断管理 Key 的 Bearer 认证是否可用于该 endpoint；不会 POST。
   - 管理 Key 建议通过 stdin 传入，避免进入 shell 历史：
       printf '%s' "$OPENCODE_MANAGEMENT_KEY" | apiman provider opencode check --stdin
   - 首次连接时 APIMan 会请求你授权该客户端。
@@ -228,6 +231,91 @@ private func runOpenCodeCheck(_ args: [String]) {
     }
 }
 
+private struct OpenCodeProbeOutput: Encodable {
+    let validation: OpenCodeCheckResult
+    let probes: [OpenCodeConsoleProbe]
+}
+
+private func runOpenCodeProbe(_ args: [String]) {
+    guard hasFlag("--stdin", in: args) else {
+        fail("为避免 Key 进入 shell 历史，请使用 --stdin 传入管理 Key")
+    }
+    let key = readSecretFromStandardInput()
+    let baseURL: URL
+    if let raw = argumentValue("--base-url", in: args) {
+        guard let url = URL(string: raw) else { fail("--base-url 无效") }
+        baseURL = url
+    } else {
+        baseURL = URL(string: "https://opencode.ai")!
+    }
+
+    let semaphore = DispatchSemaphore(value: 0)
+    var result: Result<(OpenCodeValidation, [OpenCodeConsoleProbe]), Error>?
+    Task {
+        do {
+            let output = try await OpenCodeAPIClient(baseURL: baseURL)
+                .probeConsoleManagementAccess(token: key)
+            result = .success((output.validation, output.probes))
+        } catch {
+            result = .failure(error)
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+
+    switch result {
+    case .success(let (validation, probes)):
+        let summary = OpenCodeCheckResult(
+            workspaceId: validation.workspaceId,
+            workspaceName: validation.workspaceName,
+            serviceAccountId: validation.serviceAccountId,
+            serviceAccountName: validation.serviceAccountName,
+            credentialKind: validation.credentialKind,
+            effectiveRole: validation.effectiveRole,
+            permissions: validation.permissions,
+            scopes: validation.scopes,
+            canIssueKeys: validation.canIssueKeys,
+            canRequestModels: validation.canRequestModels,
+            expiresAt: validation.expiresAt)
+        if hasFlag("--json", in: args) {
+            printJSON(OpenCodeProbeOutput(validation: summary, probes: probes))
+        } else {
+            print("OpenCode management key: VALID")
+            print("service account: \(validation.serviceAccountName ?? "—") (\(validation.serviceAccountId ?? "—"))")
+            print("workspace: \(validation.workspaceName) (\(validation.workspaceId))")
+            print("scopes: \(validation.scopes.joined(separator: ", "))")
+            print("")
+            print("Console key endpoint read-only probes (Bearer auth, no cookies):")
+            for probe in probes {
+                let outcome = probe.ok ? "OK" : "FAILED"
+                print("\(probe.method) -> \(probe.status) \(outcome)")
+                if let kind = probe.responseKind {
+                    print("  response kind: \(kind)\(probe.itemCount.map { " (items: \($0))" } ?? "")")
+                }
+                if let allow = probe.allow {
+                    print("  allow: \(allow)")
+                }
+                if let code = probe.errorCode {
+                    print("  error code: \(code)")
+                }
+                if let message = probe.errorMessage {
+                    print("  error message: \(message)")
+                }
+                if let hint = probe.errorHint {
+                    print("  hint: \(hint)")
+                }
+            }
+        }
+        if !validation.canIssueKeys {
+            fail("管理 Key 缺少 keys:write", code: 2)
+        }
+    case .failure(let error):
+        fail(error.localizedDescription)
+    case .none:
+        fail("OpenCode 探测未返回结果")
+    }
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else {
     print(usage)
@@ -262,10 +350,17 @@ case "profiles":
     printJSON(response.profiles ?? [])
 
 case "provider":
-    guard args.count >= 3, args[1] == "opencode", args[2] == "check" else {
-        fail("未知 provider 命令；当前支持：provider opencode check")
+    guard args.count >= 3, args[1] == "opencode" else {
+        fail("未知 provider 命令；当前支持：provider opencode check|probe")
     }
-    runOpenCodeCheck(Array(args.dropFirst(3)))
+    switch args[2] {
+    case "check":
+        runOpenCodeCheck(Array(args.dropFirst(3)))
+    case "probe":
+        runOpenCodeProbe(Array(args.dropFirst(3)))
+    default:
+        fail("未知 provider opencode 命令；当前支持：check、probe")
+    }
 
 case "create":
     guard let platform = argumentValue("--platform", in: args),

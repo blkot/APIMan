@@ -186,7 +186,76 @@ printf '%s' "$OPENCODE_MANAGEMENT_KEY" | \
 
 ---
 
-## 6. 安全边界
+## 6. Console 私有创建接口（观察结果）
+
+浏览器 DevTools 显示网页创建 Key 使用：
+
+```http
+POST https://opencode.ai/console/api/service-accounts/{serviceAccountId}/keys
+```
+
+请求体字段形态：
+
+```json
+{
+  "name": "<key-name>",
+  "permissions": "restricted",
+  "scopes": ["models:read", "models:request"],
+  "expiresAt": "<ISO-8601 timestamp>"
+}
+```
+
+响应包含：
+
+```json
+{
+  "key": {
+    "id": "<provider-key-id>",
+    "name": "<name>",
+    "permissions": "restricted",
+    "scopes": ["<scope>"],
+    "tokenHint": "<prefix>",
+    "status": "active",
+    "expiresAt": "<timestamp>",
+    "createdAt": "<timestamp>"
+  },
+  "token": "<one-time full key>"
+}
+```
+
+但网页请求使用的是浏览器 Console Session Cookie 和 `x-org-id`，不是
+`Authorization: Bearer <management-key>`。因此这仍属于非公开 Console 接口，
+必须验证管理 Key 的 Bearer 认证是否也被接受，不能直接用于生产实现。
+
+### 只读 Probe
+
+新增命令：
+
+```bash
+read -s OPENCODE_MANAGEMENT_KEY
+printf '%s' "$OPENCODE_MANAGEMENT_KEY" | \
+  .build/release/APIManCLI provider opencode probe --stdin
+unset OPENCODE_MANAGEMENT_KEY
+```
+
+该命令：
+
+- 先调用公开的 `/api/v2/me` 获取 workspace 和 service account；
+- 然后仅对 Console key endpoint 发送 `GET` 和 `OPTIONS`；
+- 使用 `Authorization: Bearer` 和 `x-org-id`；
+- 不发送 Cookie；
+- 绝不发送 `POST`，因此不会创建 Key。
+
+结果解释：
+
+- `GET 200`：Bearer 认证很可能可用于该接口；
+- `GET 405 + Allow: POST`：endpoint 存在，但还需要确认认证是否通过；
+- `GET 401/403`：Bearer 管理 Key 不被该 Console endpoint 接受；
+- `GET 404`：该路径对 Bearer 客户端不存在或不可用。
+
+---
+
+## 7. 安全边界
 
 - 管理 Key 是高风险凭据，可以管理同一 Service Account 下的子 Key；
 - 它被标记为 `issuer`，Broker 不会释放；

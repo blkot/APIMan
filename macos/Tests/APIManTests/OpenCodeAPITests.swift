@@ -124,3 +124,49 @@ final class OpenCodeAPITests: XCTestCase {
         XCTAssertFalse(result.canIssueKeys)
     }
 }
+
+extension OpenCodeAPITests {
+    func testConsoleEndpointProbeUsesBearerWithoutCookies() async throws {
+        MockURLProtocol.handler = { request in
+            if request.url?.path == "/console/api/v2/me" {
+                XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer oc_sk_test")
+                let json = """
+                {
+                  "workspace": {"id": "wrk_123", "name": "Test Workspace"},
+                  "credential": {
+                    "kind": "service_key",
+                    "service_account": {"id": "svcacct_123", "name": "APIMan"},
+                    "key_id": "key_123",
+                    "key_prefix": "oc_sk_abcdef123456",
+                    "expires_at": null
+                  },
+                  "effective_role": "admin",
+                  "permissions": "restricted",
+                  "scopes": ["models:request", "keys:write"],
+                  "links": {}
+                }
+                """
+                return (self.response(200), Data(json.utf8))
+            }
+            XCTAssertEqual(request.url?.path,
+                           "/console/api/service-accounts/svcacct_123/keys")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-org-id"), "wrk_123")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer oc_sk_test")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            if request.httpMethod == "GET" {
+                return (self.response(200), Data("{\"keys\":[]}".utf8))
+            }
+            if request.httpMethod == "OPTIONS" {
+                return (self.response(204), Data())
+            }
+            XCTFail("unexpected method \(request.httpMethod ?? "nil")")
+            return (self.response(500), Data())
+        }
+
+        let output = try await makeClient().probeConsoleManagementAccess(token: "oc_sk_test")
+        XCTAssertEqual(output.validation.serviceAccountId, "svcacct_123")
+        XCTAssertEqual(output.probes.map(\.method), ["GET", "OPTIONS"])
+        XCTAssertTrue(output.probes.allSatisfy { $0.ok })
+        XCTAssertEqual(output.probes.first?.responseKind, "object")
+    }
+}
