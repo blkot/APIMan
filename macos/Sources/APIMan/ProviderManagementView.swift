@@ -1,3 +1,4 @@
+import APIManCore
 import SwiftUI
 
 struct ProviderManagementTab: View {

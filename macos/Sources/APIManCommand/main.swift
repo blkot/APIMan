@@ -12,6 +12,7 @@ apiman — 通过本地 APIMan Broker 访问 API Key
   apiman exec --platform <平台> [--label <标签>] --env <变量名> -- <命令> [参数...]
   apiman exec --profile <名称> [--ttl <秒>] -- <命令> [参数...]
   apiman profiles
+  apiman provider opencode check [--json] [--base-url <URL>] --stdin
   apiman create --platform <平台> [--label <标签>] [--note <备注>] --value <key>
   apiman update --id <id> [--platform <平台>] [--label <标签>] [--note <备注>] --value <key>
   apiman delete --id <id>
@@ -21,6 +22,10 @@ apiman — 通过本地 APIMan Broker 访问 API Key
   apiman ping
 
 说明:
+  - provider opencode check 独立调用 OpenCode /api/v2/me，不连接 APIMan Broker，
+    不读取保险箱，也不会切换 APIMan App 的服务器配置。
+  - 管理 Key 建议通过 stdin 传入，避免进入 shell 历史：
+      printf '%s' "$OPENCODE_MANAGEMENT_KEY" | apiman provider opencode check --stdin
   - 首次连接时 APIMan 会请求你授权该客户端。
   - 读取、创建、修改和删除 key 需要 Touch ID 或 macOS 密码。
   - lease 默认 60 秒，过期后需重新申请。
@@ -132,6 +137,97 @@ private func runExec(_ args: [String]) {
     launch(command, environment: environment)
 }
 
+private struct OpenCodeCheckResult: Encodable {
+    let workspaceId: String
+    let workspaceName: String
+    let serviceAccountId: String?
+    let serviceAccountName: String?
+    let credentialKind: String
+    let effectiveRole: String
+    let permissions: String?
+    let scopes: [String]
+    let canIssueKeys: Bool
+    let canRequestModels: Bool
+    let expiresAt: String?
+}
+
+private func readSecretFromStandardInput() -> String {
+    let data = FileHandle.standardInput.readDataToEndOfFile()
+    guard let text = String(data: data, encoding: .utf8)?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+          !text.isEmpty else {
+        fail("未从 stdin 读取到 OpenCode 管理 Key")
+    }
+    return text
+}
+
+private func runOpenCodeCheck(_ args: [String]) {
+    guard hasFlag("--stdin", in: args) else {
+        fail("为避免 Key 进入 shell 历史，请使用 --stdin 传入管理 Key")
+    }
+    let key = readSecretFromStandardInput()
+    let baseURL: URL
+    if let raw = argumentValue("--base-url", in: args) {
+        guard let url = URL(string: raw) else { fail("--base-url 无效") }
+        baseURL = url
+    } else {
+        baseURL = URL(string: "https://opencode.ai")!
+    }
+
+    let semaphore = DispatchSemaphore(value: 0)
+    var result: Result<OpenCodeValidation, Error>?
+    Task {
+        do {
+            result = .success(try await OpenCodeAPIClient(baseURL: baseURL)
+                .validateManagementKey(key))
+        } catch {
+            result = .failure(error)
+        }
+        semaphore.signal()
+    }
+    semaphore.wait()
+
+    switch result {
+    case .success(let validation):
+        let summary = OpenCodeCheckResult(
+            workspaceId: validation.workspaceId,
+            workspaceName: validation.workspaceName,
+            serviceAccountId: validation.serviceAccountId,
+            serviceAccountName: validation.serviceAccountName,
+            credentialKind: validation.credentialKind,
+            effectiveRole: validation.effectiveRole,
+            permissions: validation.permissions,
+            scopes: validation.scopes,
+            canIssueKeys: validation.canIssueKeys,
+            canRequestModels: validation.canRequestModels,
+            expiresAt: validation.expiresAt)
+        if hasFlag("--json", in: args) {
+            printJSON(summary)
+        } else {
+            print("OpenCode management key: VALID")
+            print("workspace: \(validation.workspaceName) (\(validation.workspaceId))")
+            print("service account: \(validation.serviceAccountName ?? "—") (\(validation.serviceAccountId ?? "—"))")
+            print("credential kind: \(validation.credentialKind)")
+            print("effective role: \(validation.effectiveRole)")
+            print("permissions: \(validation.permissions ?? "—")")
+            print("scopes: \(validation.scopes.joined(separator: ", "))")
+            print("can issue keys: \(validation.canIssueKeys ? "yes" : "NO")")
+            print("can request models: \(validation.canRequestModels ? "yes" : "NO")")
+            print("expires at: \(validation.expiresAt ?? "never")")
+        }
+        if !validation.canIssueKeys {
+            fail("管理 Key 缺少 keys:write；当前凭据不能用于自动签发", code: 2)
+        }
+        if !validation.canRequestModels {
+            fputs("warning: 管理 Key 不包含 models:request/models:read；如果它还要直接调用模型，请补上对应权限。\n", stderr)
+        }
+    case .failure(let error):
+        fail(error.localizedDescription)
+    case .none:
+        fail("OpenCode 请求未返回结果")
+    }
+}
+
 let args = Array(CommandLine.arguments.dropFirst())
 guard let command = args.first else {
     print(usage)
@@ -164,6 +260,12 @@ case "exec":
 case "profiles":
     let response = send(BrokerRequest(action: .listProfiles))
     printJSON(response.profiles ?? [])
+
+case "provider":
+    guard args.count >= 3, args[1] == "opencode", args[2] == "check" else {
+        fail("未知 provider 命令；当前支持：provider opencode check")
+    }
+    runOpenCodeCheck(Array(args.dropFirst(3)))
 
 case "create":
     guard let platform = argumentValue("--platform", in: args),

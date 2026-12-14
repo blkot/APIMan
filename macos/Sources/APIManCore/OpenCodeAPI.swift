@@ -1,26 +1,26 @@
 import Foundation
 
-struct OpenCodeValidation {
-    let workspaceId: String
-    let workspaceName: String
-    let credentialKind: String
-    let serviceAccountId: String?
-    let serviceAccountName: String?
-    let keyId: String
-    let keyPrefix: String?
-    let expiresAt: String?
-    let effectiveRole: String
-    let permissions: String?
-    let scopes: [String]
+public struct OpenCodeValidation {
+    public let workspaceId: String
+    public let workspaceName: String
+    public let credentialKind: String
+    public let serviceAccountId: String?
+    public let serviceAccountName: String?
+    public let keyId: String
+    public let keyPrefix: String?
+    public let expiresAt: String?
+    public let effectiveRole: String
+    public let permissions: String?
+    public let scopes: [String]
 
-    var isServiceAccountKey: Bool { credentialKind == "service_key" }
-    var canIssueKeys: Bool { isServiceAccountKey && scopes.contains("keys:write") }
-    var canRequestModels: Bool {
+    public var isServiceAccountKey: Bool { credentialKind == "service_key" }
+    public var canIssueKeys: Bool { isServiceAccountKey && scopes.contains("keys:write") }
+    public var canRequestModels: Bool {
         scopes.contains("models:request") || scopes.contains("models:read")
     }
 }
 
-enum OpenCodeAPIError: Error, LocalizedError {
+public enum OpenCodeAPIError: Error, LocalizedError {
     case invalidResponse
     case unauthorized
     case forbidden(String)
@@ -28,7 +28,7 @@ enum OpenCodeAPIError: Error, LocalizedError {
     case notServiceAccount(String)
     case missingScope(String)
 
-    var errorDescription: String? {
+    public var errorDescription: String? {
         switch self {
         case .invalidResponse:
             return "OpenCode 返回了无法解析的响应"
@@ -50,17 +50,25 @@ enum OpenCodeAPIError: Error, LocalizedError {
 /// performs the safe, public introspection call GET /api/v2/me. Issuance and
 /// revocation are deliberately not implemented until their HTTP contract is
 /// officially published.
-struct OpenCodeAPIClient {
-    let baseURL: URL
-    let session: URLSession
+public struct OpenCodeAPIClient {
+    public let baseURL: URL
+    public let session: URLSession
 
-    init(baseURL: URL = URL(string: "https://opencode.ai")!,
-         session: URLSession = .shared) {
+    public init(baseURL: URL = URL(string: "https://opencode.ai")!,
+                session: URLSession? = nil) {
         self.baseURL = baseURL
-        self.session = session
+        if let session {
+            self.session = session
+        } else {
+            // Never let URLSession cache credential-introspection responses.
+            let config = URLSessionConfiguration.ephemeral
+            config.urlCache = nil
+            config.requestCachePolicy = .reloadIgnoringLocalCacheData
+            self.session = URLSession(configuration: config)
+        }
     }
 
-    func validateManagementKey(_ token: String) async throws -> OpenCodeValidation {
+    public func validateManagementKey(_ token: String) async throws -> OpenCodeValidation {
         let url = baseURL.appendingPathComponent("console/api/v2/me")
         var request = URLRequest(url: url)
         request.httpMethod = "GET"

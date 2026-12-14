@@ -1,5 +1,5 @@
+import APIManCore
 import XCTest
-@testable import APIMan
 
 final class OpenCodeAPITests: XCTestCase {
     private final class MockURLProtocol: URLProtocol {

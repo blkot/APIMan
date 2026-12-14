@@ -143,7 +143,50 @@ Settings
 
 ---
 
-## 5. 安全边界
+## 5. 不切换 APIMan 连接的命令行验证
+
+如果当前 Mac 上正在运行的 APIMan.app 已经连接真实服务器，不要为了测试切换到测试服务器。
+可以先使用完全独立的 CLI 检查管理 Key：
+
+```bash
+cd macos
+swift build -c release --disable-sandbox --product APIManCLI
+```
+
+然后安全读取 Key，避免进入 shell 历史：
+
+```bash
+read -s OPENCODE_MANAGEMENT_KEY
+printf '%s' "$OPENCODE_MANAGEMENT_KEY" | \
+  .build/release/APIManCLI provider opencode check --stdin
+unset OPENCODE_MANAGEMENT_KEY
+```
+
+也可以输出 JSON：
+
+```bash
+printf '%s' "$OPENCODE_MANAGEMENT_KEY" | \
+  .build/release/APIManCLI provider opencode check --stdin --json
+```
+
+这个命令：
+
+- 只调用 `https://opencode.ai/console/api/v2/me`；
+- 不连接 APIMan Broker；
+- 不读取 APIMan vault；
+- 不修改任何 App 配置；
+- 不创建或撤销 Key；
+- 不显示管理 Key 本身。
+
+如果测试的是本地 mock，可以额外使用：
+
+```bash
+--base-url http://127.0.0.1:18082
+```
+
+---
+
+## 6. 安全边界
 
 - 管理 Key 是高风险凭据，可以管理同一 Service Account 下的子 Key；
 - 它被标记为 `issuer`，Broker 不会释放；
