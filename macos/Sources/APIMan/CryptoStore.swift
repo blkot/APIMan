@@ -10,6 +10,7 @@ enum VaultError: Error, LocalizedError {
     case encryptionFailed
     case backupCorrupted
     case syncNotConfigured
+    case issuerNotReleasable
 
     var errorDescription: String? {
         switch self {
@@ -25,6 +26,8 @@ enum VaultError: Error, LocalizedError {
             return "备份文件损坏，或密码不正确"
         case .syncNotConfigured:
             return "服务器尚未启用跨平台同步，请先在一台已解锁的客户端启用"
+        case .issuerNotReleasable:
+            return "该条目是供应商管理凭据，禁止通过 Broker、Profile 或 exec 释放"
         }
     }
 }

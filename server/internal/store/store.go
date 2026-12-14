@@ -13,11 +13,14 @@ import (
 // Entry is a single stored API key. Cipher holds the client-side encrypted
 // blob (base64). The server never sees or touches plaintext keys.
 type Entry struct {
-	ID        string    `json:"id"`
-	Platform  string    `json:"platform"`
-	Label     string    `json:"label"`
-	Note      string    `json:"note"`
-	Cipher    string    `json:"cipher"`
+	ID       string `json:"id"`
+	Platform string `json:"platform"`
+	Label    string `json:"label"`
+	Note     string `json:"note"`
+	Cipher   string `json:"cipher"`
+	// Kind distinguishes normal inference credentials from non-releasable
+	// provider management/issuer credentials. Existing rows default to secret.
+	Kind      string    `json:"kind"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -97,6 +100,7 @@ CREATE TABLE IF NOT EXISTS keys (
     label      TEXT NOT NULL DEFAULT '',
     note       TEXT NOT NULL DEFAULT '',
     cipher     TEXT NOT NULL,
+    kind       TEXT NOT NULL DEFAULT 'secret',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -135,7 +139,37 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at);
 		db.Close()
 		return nil, err
 	}
+	if err := ensureColumn(db, "keys", "kind",
+		`ALTER TABLE keys ADD COLUMN kind TEXT NOT NULL DEFAULT 'secret'`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
+}
+
+func ensureColumn(db *sql.DB, table, column, alter string) error {
+	rows, err := db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, kind string
+		var notNull, pk int
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &kind, &notNull, &defaultValue, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			return nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = db.Exec(alter)
+	return err
 }
 
 // Close releases the underlying database.
@@ -145,10 +179,13 @@ func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) Create(ctx context.Context, e *Entry) error {
 	now := time.Now().UTC()
 	e.CreatedAt, e.UpdatedAt = now, now
+	if e.Kind == "" {
+		e.Kind = "secret"
+	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO keys (id, platform, label, note, cipher, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		e.ID, e.Platform, e.Label, e.Note, e.Cipher,
+		`INSERT INTO keys (id, platform, label, note, cipher, kind, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.Platform, e.Label, e.Note, e.Cipher, e.Kind,
 		timeFmt(e.CreatedAt), timeFmt(e.UpdatedAt),
 	)
 	return err
@@ -158,7 +195,7 @@ func (s *Store) Create(ctx context.Context, e *Entry) error {
 // the client needs it to show/decrypt keys in the menu bar with one request).
 func (s *Store) List(ctx context.Context) ([]Entry, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, platform, label, note, cipher, created_at, updated_at
+		`SELECT id, platform, label, note, cipher, kind, created_at, updated_at
 		 FROM keys ORDER BY platform, created_at`)
 	if err != nil {
 		return nil, err
@@ -169,7 +206,7 @@ func (s *Store) List(ctx context.Context) ([]Entry, error) {
 	for rows.Next() {
 		var e Entry
 		var ca, ua string
-		if err := rows.Scan(&e.ID, &e.Platform, &e.Label, &e.Note, &e.Cipher, &ca, &ua); err != nil {
+		if err := rows.Scan(&e.ID, &e.Platform, &e.Label, &e.Note, &e.Cipher, &e.Kind, &ca, &ua); err != nil {
 			return nil, err
 		}
 		e.CreatedAt, _ = time.Parse(time.RFC3339Nano, ca)
@@ -184,9 +221,9 @@ func (s *Store) Get(ctx context.Context, id string) (*Entry, error) {
 	var e Entry
 	var ca, ua string
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, platform, label, note, cipher, created_at, updated_at
+		`SELECT id, platform, label, note, cipher, kind, created_at, updated_at
 		 FROM keys WHERE id = ?`, id).
-		Scan(&e.ID, &e.Platform, &e.Label, &e.Note, &e.Cipher, &ca, &ua)
+		Scan(&e.ID, &e.Platform, &e.Label, &e.Note, &e.Cipher, &e.Kind, &ca, &ua)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -206,9 +243,12 @@ func (s *Store) Update(ctx context.Context, id string, e *Entry) (*Entry, error)
 	}
 	now := time.Now().UTC()
 	e.UpdatedAt = now
+	if e.Kind == "" {
+		e.Kind = "secret"
+	}
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE keys SET platform=?, label=?, note=?, cipher=?, updated_at=? WHERE id=?`,
-		e.Platform, e.Label, e.Note, e.Cipher, timeFmt(now), id)
+		`UPDATE keys SET platform=?, label=?, note=?, cipher=?, kind=?, updated_at=? WHERE id=?`,
+		e.Platform, e.Label, e.Note, e.Cipher, e.Kind, timeFmt(now), id)
 	if err != nil {
 		return nil, err
 	}

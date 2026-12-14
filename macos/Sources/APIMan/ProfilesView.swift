@@ -13,6 +13,10 @@ struct LaunchProfilesTab: View {
         return vault.broker.profiles
     }
 
+    private var secretItems: [VaultItem] {
+        vault.items.filter { $0.kind == .secret }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -31,7 +35,7 @@ struct LaunchProfilesTab: View {
                     Label("新建 Profile", systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(vault.items.isEmpty)
+                .disabled(secretItems.isEmpty)
             }
 
             Text("Profile 只保存 vault 条目 ID 和环境变量名，不保存 key 明文。执行时仍需 Touch ID / macOS 密码；一次确认会覆盖该 Profile 中所有 required/optional 绑定。")
@@ -177,7 +181,7 @@ private struct ProfileEditorView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Picker("Key", selection: $binding.entryId) {
-                            ForEach(vault.items) { item in
+                            ForEach(vault.items.filter { $0.kind == .secret }) { item in
                                 Text(item.label.isEmpty
                                      ? item.platform
                                      : "\(item.platform) / \(item.label)")
@@ -209,12 +213,12 @@ private struct ProfileEditorView: View {
             }
 
             Button {
-                let first = vault.items.first?.id ?? ""
+                let first = vault.items.first(where: { $0.kind == .secret })?.id ?? ""
                 bindings.append(ProfileDraftBinding(entryId: first))
             } label: {
                 Label("添加 key 绑定", systemImage: "plus")
             }
-            .disabled(vault.items.isEmpty)
+            .disabled(vault.items.filter { $0.kind == .secret }.isEmpty)
 
             if let errorMessage {
                 Text(errorMessage)

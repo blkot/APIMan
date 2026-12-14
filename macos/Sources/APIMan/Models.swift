@@ -1,5 +1,10 @@
 import Foundation
 
+enum CredentialKind: String, Codable {
+    case secret
+    case issuer
+}
+
 /// An entry as stored by the server. `cipher` is the E2E-encrypted blob;
 /// the server never sees plaintext keys.
 struct KeyEntry: Codable, Identifiable, Hashable {
@@ -8,8 +13,11 @@ struct KeyEntry: Codable, Identifiable, Hashable {
     let label: String
     let note: String
     let cipher: String
+    let kind: CredentialKind?
     let createdAt: Date
     let updatedAt: Date
+
+    var credentialKind: CredentialKind { kind ?? .secret }
 }
 
 /// Public health response from the backend.
@@ -26,6 +34,7 @@ struct CreateKeyRequest: Codable {
     var label: String = ""
     var note: String = ""
     var cipher: String
+    var kind: CredentialKind?
 }
 
 /// KDF parameters for the server-stored cross-platform sync envelope.
@@ -60,15 +69,18 @@ struct VaultItem: Identifiable, Hashable {
     let note: String
     let plaintext: String?
     let decryptFailed: Bool
+    let kind: CredentialKind
 
     init(id: String, platform: String, label: String, note: String,
-         plaintext: String?, decryptFailed: Bool = false) {
+         plaintext: String?, decryptFailed: Bool = false,
+         kind: CredentialKind = .secret) {
         self.id = id
         self.platform = platform
         self.label = label
         self.note = note
         self.plaintext = plaintext
         self.decryptFailed = decryptFailed
+        self.kind = kind
     }
 }
 

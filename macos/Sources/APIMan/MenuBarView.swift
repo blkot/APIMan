@@ -98,7 +98,7 @@ struct MenuBarView: View {
 
                 Spacer()
 
-                Text(vault.items.count == 1 ? "1 个 key" : "\(vault.items.count) 个 key")
+                Text(vault.filteredItems.count == 1 ? "1 个 key" : "\(vault.filteredItems.count) 个 key")
                     .font(.caption)
                     .foregroundStyle(.secondary)
 

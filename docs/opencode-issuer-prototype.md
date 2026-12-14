@@ -1,0 +1,153 @@
+# OpenCode 管理凭据验证原型
+
+> 分支：`feat/opencode-issuer-prototype`
+> 状态：**验证与安全边界原型，未启用自动签发**
+
+## 1. 当前已确认
+
+根据 OpenCode 官方公开资料：
+
+- `keys:write` scope 存在；
+- 只有 Custom Service Account Key 可以获得 `keys:write`；
+- 该权限只能管理同一个 Service Account 自己的 Key；
+- 子 Key 必须是 Custom，且不能包含 `keys:write`；
+- Full access 不包含 `keys:write`。
+
+但公开的 API Index 和 OpenAPI 3.1 文档中**没有** Service Account Key 的
+create/list/update/revoke endpoint。因此本原型不会猜测 URL，也不会自动签发。
+
+已实现的真实调用只有：
+
+```http
+GET https://opencode.ai/console/api/v2/me
+Authorization: Bearer <management-key>
+```
+
+该调用只读取凭据、workspace、role 和 scopes，不创建或撤销任何内容。
+
+---
+
+## 2. 本分支已实现
+
+### 服务端
+
+- `keys` 表新增 `kind` 字段：
+  - `secret`：普通调用凭据；
+  - `issuer`：供应商管理凭据。
+- 自动迁移旧数据库，已有行默认 `secret`。
+- API 接受并返回 `kind`，拒绝未知类型。
+
+### macOS App
+
+新增「供应商管理」标签页：
+
+- 输入 OpenCode Service Account 管理 Key；
+- 调用 `/api/v2/me` 验证；
+- 要求凭据类型为 `service_key`；
+- 要求 scope 包含 `keys:write`；
+- 验证通过后加密保存为 `issuer` 条目；
+- 显示 workspace、Service Account、role、scopes 和到期时间；
+- 管理凭据不会出现在普通 key 列表；
+- 管理凭据不能通过 Broker、Profile 或 `apiman exec` 释放；
+- Broker 的读取、修改、删除路径都会拒绝 `issuer` 条目。
+
+### Web
+
+- 普通 key 列表隐藏 `issuer` 条目；
+- 备份和恢复保留 `kind` 字段。
+
+---
+
+## 3. 仍需确认
+
+自动签发和撤销需要 OpenCode 官方提供或确认以下契约：
+
+1. 创建 Service Account Key 的 HTTP 方法、路径；
+2. 请求字段：名称、权限、过期时间；
+3. 响应字段：明文 Key、provider key id；
+4. 列出 Key 的接口；
+5. 撤销 Key 的接口；
+6. 子 Key 权限限制的实际错误格式；
+7. 是否支持模型白名单或独立预算绑定。
+
+在确认之前，APIMan 不会调用任何猜测的签发 endpoint。
+
+---
+
+## 4. 使用与测试步骤
+
+### 4.1 构建分支
+
+后端：
+
+```bash
+cd server
+go test ./...
+go build ./cmd/server
+```
+
+macOS：
+
+```bash
+cd macos
+swift test --disable-sandbox
+./Scripts/make-app.sh
+```
+
+然后运行构建出的 APIMan.app，或按需先部署本分支后端。
+
+### 4.2 在 OpenCode 创建 Service Account 管理 Key
+
+在 OpenCode Console：
+
+```text
+Settings
+  └── Service accounts
+        └── Add Service Account（例如 APIMan）
+              └── Add API Key
+                    ├── Permissions: Custom
+                    ├── Models: Request
+                    └── This account's API keys: Write
+```
+
+可选增加 `Usage: Read`。
+
+不要把这个 Key 用于 NBT 的模型请求，也不要通过聊天或截图发送给任何人。
+
+### 4.3 在 APIMan 中验证
+
+1. 打开 APIMan 主窗口；
+2. 进入「供应商管理」；
+3. 输入凭据名称，例如 `OpenCode APIMan`；
+4. 粘贴 Service Account 管理 Key；
+5. 点击「验证并保存」；
+6. 确认 Touch ID / macOS 密码；
+7. 检查页面显示的 workspace、Service Account、role 和 scopes。
+
+如果验证成功，管理 Key 会作为 `issuer` 条目保存在加密保险箱中，但不会出现在 Broker 元数据或启动配置里。
+
+### 4.4 需要反馈的信息
+
+只需要反馈以下脱敏结果：
+
+- workspace 名称；
+- Service Account 名称；
+- `credential.kind`；
+- `effective_role`；
+- `scopes` 列表；
+- 是否包含 `keys:write`；
+- 是否包含 `models:request`；
+- 验证失败时的错误码和 HTTP 状态。
+
+**不要反馈管理 Key 本身。**
+
+---
+
+## 5. 安全边界
+
+- 管理 Key 是高风险凭据，可以管理同一 Service Account 下的子 Key；
+- 它被标记为 `issuer`，Broker 不会释放；
+- Profile UI 不会列出 `issuer` 条目；
+- Web 和 macOS 的普通 key 列表不会显示它；
+- 删除、修改 issuer 只能通过受控的管理入口；
+- 签发/撤销功能未实现前，APIMan 不会向未确认接口发送请求。

@@ -535,6 +535,7 @@ async function buildBackup(password) {
       label: entry.label || '',
       note: entry.note || '',
       cipher: entry.cipher,
+      kind: entry.kind || 'secret',
       createdAt: isoSeconds(entry.createdAt),
       updatedAt: isoSeconds(entry.updatedAt)
     }))
@@ -623,7 +624,8 @@ async function uploadMissingEntries(entries) {
       platform: entry.platform,
       label: entry.label || '',
       note: entry.note || '',
-      cipher: entry.cipher
+      cipher: entry.cipher,
+      kind: entry.kind || 'secret'
     });
     imported += 1;
   }
@@ -686,9 +688,13 @@ function noteClass(platform) {
 }
 
 function filteredItems() {
+  // Provider management credentials are intentionally excluded from the
+  // normal key list. They are managed from the macOS provider tab and must
+  // never be copied through the routine key workflow.
+  const visible = state.items.filter((item) => item.kind !== 'issuer');
   const query = state.search.trim().toLowerCase();
-  if (!query) return state.items;
-  return state.items.filter((item) => {
+  if (!query) return visible;
+  return visible.filter((item) => {
     const haystack = [item.platform, item.label || '', item.note || ''].join('\n').toLowerCase();
     return haystack.includes(query);
   });
@@ -839,7 +845,7 @@ function renderList() {
     list.append(grid);
   }
 
-  const count = state.items.length;
+  const count = state.items.filter((item) => item.kind !== 'issuer').length;
   $('#key-count').textContent = count === 1 ? '1 个 key' : count + ' 个 key';
 }
 

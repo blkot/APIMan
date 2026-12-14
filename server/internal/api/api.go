@@ -121,6 +121,18 @@ type createRequest struct {
 	Label    string `json:"label"`
 	Note     string `json:"note"`
 	Cipher   string `json:"cipher"`
+	Kind     string `json:"kind,omitempty"`
+}
+
+func normalizeKind(raw string) (string, error) {
+	switch kind := strings.TrimSpace(raw); kind {
+	case "", "secret":
+		return "secret", nil
+	case "issuer":
+		return "issuer", nil
+	default:
+		return "", errors.New("invalid kind")
+	}
 }
 
 func handleCreate(st *store.Store) http.HandlerFunc {
@@ -138,6 +150,11 @@ func handleCreate(st *store.Store) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "cipher is required")
 			return
 		}
+		kind, err := normalizeKind(req.Kind)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid kind")
+			return
+		}
 
 		id := req.ID
 		if id == "" {
@@ -149,6 +166,7 @@ func handleCreate(st *store.Store) http.HandlerFunc {
 			Label:    req.Label,
 			Note:     req.Note,
 			Cipher:   req.Cipher,
+			Kind:     kind,
 		}
 		if err := st.Create(r.Context(), &e); err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to store entry")
@@ -205,12 +223,18 @@ func handleUpdate(st *store.Store) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "cipher is required")
 			return
 		}
+		kind, err := normalizeKind(req.Kind)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid kind")
+			return
+		}
 
 		e := store.Entry{
 			Platform: strings.TrimSpace(req.Platform),
 			Label:    req.Label,
 			Note:     req.Note,
 			Cipher:   req.Cipher,
+			Kind:     kind,
 		}
 		updated, err := st.Update(r.Context(), r.PathValue("id"), &e)
 		if errors.Is(err, store.ErrNotFound) {

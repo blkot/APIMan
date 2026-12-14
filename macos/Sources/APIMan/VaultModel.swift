@@ -86,9 +86,12 @@ final class VaultModel: ObservableObject {
     }
 
     var filteredItems: [VaultItem] {
+        // Issuer credentials are managed from the provider tab and must never
+        // be surfaced in the normal key list or Broker-adjacent UI.
+        let visible = items.filter { $0.kind == .secret }
         let q = searchText.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return items }
-        return items.filter {
+        guard !q.isEmpty else { return visible }
+        return visible.filter {
             $0.platform.localizedCaseInsensitiveContains(q) ||
             $0.label.localizedCaseInsensitiveContains(q) ||
             $0.note.localizedCaseInsensitiveContains(q)
@@ -113,7 +116,7 @@ final class VaultModel: ObservableObject {
         rawEntries = entries
         items = entries.map { entry in
             VaultItem(id: entry.id, platform: entry.platform, label: entry.label,
-                      note: entry.note, plaintext: nil)
+                      note: entry.note, plaintext: nil, kind: entry.credentialKind)
         }
         undecryptableCount = 0
     }
@@ -245,7 +248,8 @@ final class VaultModel: ObservableObject {
         let cipher = try crypto.encrypt(key, using: vaultKey)
         let updated = try await APIClient(config: serverConfig).updateKey(
             id: item.id,
-            body: CreateKeyRequest(platform: platform, label: label, note: note, cipher: cipher))
+            body: CreateKeyRequest(platform: platform, label: label, note: note,
+                                   cipher: cipher, kind: item.kind))
         AppLog.info("updated key: id=\(updated.id) platform=\(updated.platform)")
         // Reflect the server's response immediately; no extra round trip needed
         // for the GUI to show the edited values.
@@ -321,7 +325,7 @@ final class VaultModel: ObservableObject {
     func loadedItem(_ item: VaultItem) async throws -> VaultItem {
         let plaintext = try await decrypt(item, reason: "编辑 APIMan 中的 API Key")
         return VaultItem(id: item.id, platform: item.platform, label: item.label,
-                         note: item.note, plaintext: plaintext)
+                         note: item.note, plaintext: plaintext, kind: item.kind)
     }
 
     // MARK: - Copy
@@ -445,7 +449,8 @@ final class VaultModel: ObservableObject {
             for entry in document.entries where !existingIDs.contains(entry.id) {
                 _ = try await api.createKey(CreateKeyRequest(
                     id: entry.id, platform: entry.platform,
-                    label: entry.label, note: entry.note, cipher: entry.cipher))
+                    label: entry.label, note: entry.note, cipher: entry.cipher,
+                    kind: entry.credentialKind))
                 imported += 1
             }
             state = .unlocked
@@ -458,6 +463,29 @@ final class VaultModel: ObservableObject {
             state = .error("备份已恢复本地密钥，但上传条目失败：\(error.localizedDescription)")
             throw error
         }
+    }
+
+    // MARK: - Provider management credentials
+
+    /// Stores a non-releasable provider management credential. The platform
+    /// and label are user-visible metadata; the encrypted value never enters
+    /// Broker metadata, leases, or launch profiles.
+    @discardableResult
+    func saveIssuerCredential(platform: String, label: String, note: String,
+                              value: String) async throws -> VaultItem {
+        guard let vaultKey = crypto.loadVaultKey(reason: "保存供应商管理凭据") else {
+            throw VaultError.keychainUnavailable(0)
+        }
+        let cipher = try crypto.encrypt(value, using: vaultKey)
+        let created = try await APIClient(config: serverConfig).createKey(
+            CreateKeyRequest(platform: platform, label: label, note: note,
+                             cipher: cipher, kind: .issuer))
+        rawEntries.append(created)
+        applyMetadata(entries: rawEntries)
+        AppLog.info("saved issuer credential: id=\(created.id) platform=\(created.platform)")
+        return VaultItem(id: created.id, platform: created.platform,
+                         label: created.label, note: created.note,
+                         plaintext: nil, kind: created.credentialKind)
     }
 
     // MARK: - Settings persistence
@@ -487,6 +515,7 @@ final class VaultModel: ObservableObject {
 extension VaultModel: BrokerDataProvider {
     func brokerMetadata(platform: String?, label: String?) -> [SecretMetadata] {
         rawEntries
+            .filter { $0.credentialKind == .secret }
             .filter { entry in
                 let platformMatch = platform.map {
                     entry.platform.localizedCaseInsensitiveContains($0)
@@ -516,6 +545,9 @@ extension VaultModel: BrokerDataProvider {
             }
         }
         guard let entry else { throw BrokerServiceError.targetNotFound }
+        guard entry.credentialKind != .issuer else {
+            throw VaultError.issuerNotReleasable
+        }
         guard let key = crypto.loadVaultKey(
             reason: "解密 APIMan 中的 API Key", context: authContext),
               let plaintext = crypto.decrypt(entry.cipher, using: key) else {
@@ -532,7 +564,8 @@ extension VaultModel: BrokerDataProvider {
         }
         let cipher = try crypto.encrypt(value, using: key)
         let created = try await APIClient(config: serverConfig).createKey(
-            CreateKeyRequest(platform: platform, label: label, note: note, cipher: cipher))
+            CreateKeyRequest(platform: platform, label: label, note: note,
+                             cipher: cipher, kind: .secret))
         rawEntries.append(created)
         applyMetadata(entries: rawEntries)
         return Self.brokerMetadata(for: created)
@@ -545,6 +578,9 @@ extension VaultModel: BrokerDataProvider {
               let existing = rawEntries.first(where: { $0.id == secretId }) else {
             throw BrokerServiceError.targetNotFound
         }
+        guard existing.credentialKind != .issuer else {
+            throw VaultError.issuerNotReleasable
+        }
         let cipher = try crypto.encrypt(value, using: key)
         let updated = try await APIClient(config: serverConfig).updateKey(
             id: secretId,
@@ -552,7 +588,8 @@ extension VaultModel: BrokerDataProvider {
                 platform: platform ?? existing.platform,
                 label: label ?? existing.label,
                 note: note ?? existing.note,
-                cipher: cipher))
+                cipher: cipher,
+                kind: existing.credentialKind))
         if let index = rawEntries.firstIndex(where: { $0.id == secretId }) {
             rawEntries[index] = updated
         }
@@ -561,6 +598,10 @@ extension VaultModel: BrokerDataProvider {
     }
 
     func brokerDelete(secretId: String, authContext: LAContext?) async throws {
+        if let existing = rawEntries.first(where: { $0.id == secretId }),
+           existing.credentialKind == .issuer {
+            throw VaultError.issuerNotReleasable
+        }
         try await APIClient(config: serverConfig).deleteKey(id: secretId)
         rawEntries.removeAll { $0.id == secretId }
         applyMetadata(entries: rawEntries)

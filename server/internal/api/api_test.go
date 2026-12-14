@@ -290,3 +290,34 @@ func TestVaultMeta(t *testing.T) {
 		t.Fatalf("overwrite not applied: %+v", after)
 	}
 }
+
+func TestIssuerEntryKindRoundtrip(t *testing.T) {
+	ts := newTestServer(t)
+	body := `{"platform":"OpenCode","label":"APIMan management","cipher":"Y2lwaGVy","kind":"issuer"}`
+	resp := doReq(t, "POST", ts.URL+"/api/keys", testToken, body)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create issuer: got %d, want 201", resp.StatusCode)
+	}
+	var created store.Entry
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatalf("decode issuer: %v", err)
+	}
+	if created.Kind != "issuer" {
+		t.Fatalf("issuer kind = %q, want issuer", created.Kind)
+	}
+
+	resp = doReq(t, "GET", ts.URL+"/api/keys/"+created.ID, testToken, "")
+	var got store.Entry
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode get issuer: %v", err)
+	}
+	if got.Kind != "issuer" {
+		t.Fatalf("get issuer kind = %q, want issuer", got.Kind)
+	}
+
+	resp = doReq(t, "POST", ts.URL+"/api/keys", testToken,
+		`{"platform":"OpenCode","cipher":"Y2lwaGVy","kind":"unknown"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid kind: got %d, want 400", resp.StatusCode)
+	}
+}

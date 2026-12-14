@@ -17,6 +17,8 @@ struct MainWindowView: View {
                     .tabItem { Label("备份", systemImage: "externaldrive") }
                 LaunchProfilesTab()
                     .tabItem { Label("启动配置", systemImage: "square.stack.3d.up") }
+                ProviderManagementTab()
+                    .tabItem { Label("供应商管理", systemImage: "building.2.crop.circle") }
                 AccessControlTab()
                     .tabItem { Label("访问控制", systemImage: "person.badge.key") }
             }
