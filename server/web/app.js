@@ -9,7 +9,7 @@ const SALT_SIZE = 16;
 const NONCE_SIZE = 12;
 const TAG_SIZE = 16;
 const CUSTOM = 'Custom';
-const WEB_VERSION = '1.1.0';
+const WEB_VERSION = '1.2.0';
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
 const COMMON_PLATFORMS = [

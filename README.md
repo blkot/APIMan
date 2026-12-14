@@ -162,7 +162,7 @@ docker compose -f docker-compose.yml -f docker-compose.tls.yml up -d
 - 后端版本：`server/internal/version/version.txt`
 - Web 版本：`server/web/app.js` 中的 `WEB_VERSION`
 - macOS App 版本：`macos/VERSION`；构建号：`macos/BUILD`
-- 当前版本：**1.1.0**
+- 当前版本：**1.2.0**
 
 后端通过 `GET /api/health` 和 `GET /api/version` 暴露版本；Web 页脚与登录页显示
 `Web v...` 和服务端版本；macOS App 在主窗口底部及菜单栏弹窗显示 App 版本，并在连接
